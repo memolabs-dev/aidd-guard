@@ -1,11 +1,8 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
-# Read-only by default. Nothing in this workflow writes to the repository.
 permissions:
   contents: read
 
