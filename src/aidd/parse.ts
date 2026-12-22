@@ -66,10 +66,12 @@ export interface ParsedDocument {
   warnings: ParseWarning[];
 }
 
-const HEADING = /^(#{1,6})\s+(.*)$/;
+// `(?!\s)` after `\s+` keeps the run of spaces whole. Without it, a line that does not
+// match is retried from every space, in quadratic time.
+const HEADING = /^(#{1,6})\s+(?!\s)(.*)$/;
 const FENCE = /^\s*(```|~~~)/;
-const CHECKBOX = /^(\s*)[-*+]\s+\[([ xX])\]\s+(.*)$/;
-const BULLET = /^(\s*)[-*+]\s+(?!\[[ xX]\]\s)(.*)$/;
+const CHECKBOX = /^(\s*)[-*+]\s+\[([ xX])\]\s+(?!\s)(.*)$/;
+const BULLET = /^(\s*)[-*+]\s+(?!\s|\[[ xX]\]\s)(.*)$/;
 const ONE_LINE_COMMENT = /^\s*<!--[\s\S]*?-->\s*$/;
 const COMMENT_OPEN = /<!--/;
 const COMMENT_CLOSE = /-->/;
@@ -90,7 +92,7 @@ function closesSection(level: number, sectionLevel: number): boolean {
 }
 
 function stripTrailing(text: string): string {
-  return text.replace(/\s+$/, '');
+  return text.trimEnd();
 }
 
 export function parseDocument(content: string, file: string): ParsedDocument {
