@@ -245,4 +245,16 @@ describe('robustness', () => {
     const parsed = parseDocument('## Done-when\r\n\r\n- It holds.\r\n', 'spec.md');
     expect(parsed.criteria[0]?.text).toBe('It holds.');
   });
+
+  const blanks = ' '.repeat(100_000);
+  it.each([
+    ['a heading', `# ${blanks}a\u2028b`],
+    ['a checkbox', `- [ ] ${blanks}a\u2028b`],
+    ['a bullet', `- ${blanks}a\u2028b`],
+    ['the start of a text', `- [ ] It${blanks}holds.`],
+  ])('stays fast on a long run of spaces after %s', (_name, text) => {
+    const start = performance.now();
+    parseDocument(`## Done-when\n${text}`, 'spec.md');
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
 });
