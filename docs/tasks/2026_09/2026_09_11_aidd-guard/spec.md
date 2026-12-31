@@ -54,6 +54,12 @@ Report, deterministically, which AIDD acceptance criteria name a test that exist
 - Evidence other than a test counts only when the file exists. (test: "accepts evidence other than a test only when the file exists")
 - A misspelled annotation is an error, never ignored. (test: "refuses a misspelled or misplaced annotation rather than ignoring it")
 - Linking a table row changes its cell and nothing else in the phase. (test: "writes inside a table cell and changes nothing else in the phase")
+- Naming a document or a folder reads that and nothing else. (test: "reads one document when given its path")
+- A branch answers for the documents it changed, and not for the others. (test: "leaves out the documents the branch did not touch")
+- Work that is not committed yet is part of what the branch changed. (test: "sees work that is not committed yet")
+- A renamed test is reported even when the document that names it did not change. (test: "still reports a link that a renamed test broke in an unchanged document")
+- A git ref that cannot be compared is an error, never an empty success. (test: "refuses a ref it cannot compare with, rather than reporting nothing to do")
+- A long report stops at twenty criteria and says how many it left out. (test: "lists twenty criteria, says how many it left out, and lists all with --verbose")
 - The published package installs and runs on a machine that has never seen it. (non-testable: "Proven by a release, not by a unit test: the published tarball is checked by hand on a clean machine.")
 
 ## Stakeholders

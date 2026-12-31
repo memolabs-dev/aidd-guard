@@ -100,13 +100,21 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
 
   const index = buildTestIndex(titles);
   const outcomes: CriterionOutcome[] = [];
-  const results: CriterionResult[] = criteria.map((criterion) => {
+  const inScope = new Set(
+    discovery.documents.filter((document) => document.inScope).map((document) => document.file),
+  );
+  const results: CriterionResult[] = criteria.flatMap((criterion) => {
     const match = matchCriterion(criterion, index, options);
     const verdict = decideVerdict(match.reason);
+    // Renaming a test breaks a link in a document nobody touched. Under --since
+    // that is the one thing an unchanged document still answers for.
+    const broken = criterion.annotation !== null && verdict === 'fail';
+    if (!inScope.has(criterion.file) && !broken) return [];
+
     const unrelated = match.reason === 'selector' && match.best?.sharedTerms.length === 0;
     outcomes.push({ verdict, reason: match.reason, claimed: criterion.claimed, unrelated });
 
-    return {
+    const result: CriterionResult = {
       id: criterion.id,
       verdict,
       reason: match.reason,
@@ -129,6 +137,7 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
         runnersUp: match.runnersUp.map(toRef).filter((ref): ref is TestRef => ref !== null),
       },
     };
+    return [result];
   });
 
   results.sort(compareResults);
@@ -153,7 +162,9 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
       codeRoot: discovery.relative(discovery.codeRoot) || '.',
       runner: detection.runner,
       runnerEvidence: detection.evidence,
-      documentCount: discovery.documents.length,
+      paths: [...(input.paths ?? [])],
+      since: input.since ?? null,
+      documentCount: inScope.size,
       testFileCount: discovery.testFiles.length,
       testTitleCount: titles.length,
     },

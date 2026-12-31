@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { runCheck } from './commands/check.js';
 import { runLink, type LinkResult } from './commands/link.js';
+import type { DiscoveryOptions } from './discovery.js';
 import { createTerminalAsk } from './link/prompt.js';
 import {
   AiddGuardError,
@@ -35,8 +36,14 @@ const USAGE = `aidd-guard ${VERSION}
   never runs your tests, never calls a model. Same input, same bytes.
 
 Usage
-  aidd-guard check [options]     report what is linked and what is not
-  aidd-guard link  [options]     walk the unlinked criteria and write selectors
+  aidd-guard check [path...] [options]   report what is linked and what is not
+  aidd-guard link  [path...] [options]   walk the unlinked criteria and write selectors
+
+  A path is one document or one task folder. With none, every task is read.
+
+What to look at (check and link)
+  --since <ref>           Only documents changed since that git ref, uncommitted
+                          work included. check adds every link broken elsewhere
 
 Options for check
   --tasks <path>          Task documents root (default: aidd_docs/tasks, then docs/tasks)
@@ -52,7 +59,7 @@ Options for check
   --fail-claimed          Fail when work marked done names no test and no evidence
   --allow-empty           Do not fail when no task document is found
   --format terminal|json  Output shape (default: terminal)
-  --verbose               List every criterion, not only what needs an action
+  --verbose               List every criterion, however many there are
   --no-color              Never emit ANSI colour
   --version, --help
 
@@ -63,7 +70,7 @@ Options for link
   --max-candidates <n>    Candidates offered per criterion (default: 5)
   --min-score <0-1>       Hide candidates scoring below this
   --dry-run               Decide everything, write nothing
-  (--tasks, --docs, --code, --tests, --runner also apply)
+  (--since, --tasks, --docs, --code, --tests, --runner also apply)
 
 Linking a criterion to a test
 
@@ -85,6 +92,7 @@ const VERDICTS = new Set<Verdict>(['referenced', 'uncertain', 'fail', 'skip']);
 
 interface Parsed {
   command: string | null;
+  paths: string[];
   values: Map<string, string[]>;
   flags: Set<string>;
 }
@@ -94,6 +102,7 @@ const VALUE_FLAGS = new Set([
   '--max-candidates',
   '--min-score',
   '--order',
+  '--since',
   '--tasks',
   '--docs',
   '--code',
@@ -125,6 +134,7 @@ const BOOLEAN_FLAGS = new Set([
 function parseArgv(argv: readonly string[]): Parsed {
   const values = new Map<string, string[]>();
   const flags = new Set<string>();
+  const paths: string[] = [];
   let command: string | null = null;
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -132,7 +142,7 @@ function parseArgv(argv: readonly string[]): Parsed {
 
     if (!argument.startsWith('-')) {
       if (command === null) command = argument;
-      else throw new AiddGuardError('E_OPTION', `Unexpected argument ${JSON.stringify(argument)}.`);
+      else paths.push(argument);
       continue;
     }
 
@@ -169,7 +179,7 @@ function parseArgv(argv: readonly string[]): Parsed {
     else values.set(name, [value]);
   }
 
-  return { command, values, flags };
+  return { command, paths, values, flags };
 }
 
 function single(parsed: Parsed, name: string): string | undefined {
@@ -239,6 +249,8 @@ export async function main(argv: readonly string[], cwd: string): Promise<number
 
   const discovery = {
     cwd,
+    paths: parsed.paths,
+    since: single(parsed, '--since'),
     tasksPath: single(parsed, '--tasks'),
     docGlobs: parsed.values.get('--docs'),
     codePath: single(parsed, '--code'),
@@ -291,14 +303,7 @@ export async function main(argv: readonly string[], cwd: string): Promise<number
  */
 async function runLinkCommand(
   parsed: Parsed,
-  discovery: {
-    cwd: string;
-    tasksPath: string | undefined;
-    docGlobs: string[] | undefined;
-    codePath: string | undefined;
-    testGlobs: string[] | undefined;
-    allowEmpty: boolean;
-  },
+  discovery: DiscoveryOptions,
   runner: Runner | undefined,
 ): Promise<number> {
   const order: 'confidence' | 'document' = ((): 'confidence' | 'document' => {
@@ -336,7 +341,7 @@ async function runLinkCommand(
   });
 
   if (survey.considered === 0) {
-    process.stderr.write('Every criterion already carries an annotation. Nothing to link.\n');
+    process.stderr.write('Nothing to link: every criterion in scope carries an annotation.\n');
     return 0;
   }
 
