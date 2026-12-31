@@ -29,7 +29,7 @@ This is the only part that needs a human and a browser.
 1. Sign in on <https://www.npmjs.com>.
 2. Add a trusted publisher for the package `@zoanlogia/aidd-guard`, with exactly:
    - provider: **GitHub Actions**
-   - organization or user: `guillaume-flambard`
+   - organization or user: `memolabs-dev`
    - repository: `aidd-guard`
    - workflow filename: `release.yml`
    - environment: leave empty
