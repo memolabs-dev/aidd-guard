@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isAnnotationLine, parseAnnotations } from './annotations.js';
+import { isAnnotationLine, parseAnnotations, splitInline } from './annotations.js';
 
 const at = (...lines: string[]): { text: string; line: number }[] =>
   lines.map((text, index) => ({ text, line: index + 1 }));
@@ -89,5 +89,51 @@ describe('one directive per criterion', () => {
       at('<!-- aidd-guard:test="one" -->', '<!-- aidd-guard:non-testable reason="why" -->'),
     );
     expect(errors[0]?.code).toBe('E_ANNOTATION_CONFLICT');
+  });
+});
+
+describe('an annotation at the end of the criterion', () => {
+  const read = (criterion: string) => {
+    const { text, inline } = splitInline(criterion);
+    return { text, ...parseAnnotations(at(...inline)) };
+  };
+
+  it('reads each of the three kinds, and leaves the criterion text alone', () => {
+    expect(read('exits 2 (test: "refuses an empty file")')).toEqual({
+      text: 'exits 2',
+      annotation: { kind: 'test', selector: 'refuses an empty file', line: 1 },
+      errors: [],
+    });
+    expect(read('no overlap (evidence: "docs/panel.md")').annotation).toMatchObject({
+      kind: 'evidence',
+      path: 'docs/panel.md',
+    });
+    expect(read('signed off (non-testable: "Needs a lawyer")').annotation).toMatchObject({
+      kind: 'non-testable',
+      reason: 'Needs a lawyer',
+    });
+  });
+
+  it('unescapes quotes and pipes', () => {
+    expect(read('x (test: "a \\| \\"b\\"")').annotation).toMatchObject({ selector: 'a | "b"' });
+  });
+
+  it('leaves ordinary parentheses in the text', () => {
+    const text = 'the interval is closed (test of line 717 moved here)';
+    expect(read(text)).toEqual({ text, annotation: null, errors: [] });
+  });
+
+  it('refuses a misspelled or misplaced annotation rather than ignoring it', () => {
+    for (const text of [
+      'exits 2 (test: refuses an empty file)',
+      'exits 2 (test: "refuses an empty file") and says why',
+      'exits 2 (evidence: "")',
+    ]) {
+      expect(read(text).errors[0]?.code).toBe('E_ANNOTATION_SYNTAX');
+    }
+  });
+
+  it('refuses two kinds on one criterion', () => {
+    expect(read('x (test: "a") (evidence: "b.md")').errors[0]?.code).toBe('E_ANNOTATION_CONFLICT');
   });
 });

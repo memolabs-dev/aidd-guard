@@ -14,7 +14,7 @@ import type { Summary } from '../verdict.js';
  *  - scores are rounded to four decimals.
  */
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface TestRef {
   fullName: string;
@@ -39,10 +39,13 @@ export interface CriterionResult {
   source: CriterionSource;
   section: string;
   text: string;
-  /** `true` when the box was ticked, `null` for a Done-when line. */
+  /** `true` when the document says this is done, `null` when it does not say. */
   claimed: boolean | null;
   location: { file: string; line: number };
   selector: string | null;
+  /** The selector's test shares no significant word with the criterion. */
+  unrelated: boolean;
+  evidence: string | null;
   nonTestableReason: string | null;
   match: ReportMatch;
 }
@@ -59,8 +62,8 @@ export interface ReportInput {
 
 export interface ReportOptions {
   failOn: Verdict[];
-  minPass: number | null;
-  minCoverage: number | null;
+  minReferenced: number | null;
+  minReferencedPct: number | null;
   failClaimed: boolean;
   heuristic: boolean;
   passThreshold: number;

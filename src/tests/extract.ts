@@ -136,16 +136,25 @@ function classify(node: ts.CallExpression): CallInfo | null {
 
 /**
  * A title is usable only when it can be known without running anything:
- * string literals, templates without substitution, and concatenations of
- * those. Anything else is reported, never guessed.
+ * string literals, templates, and concatenations of those. Anything else is
+ * reported, never guessed.
+ *
+ * A template with a substitution is kept as it is written in the source,
+ * `${host}: answers once`, and names every test the loop around it produces.
  */
-function staticTitle(node: ts.Expression | undefined): string | null {
+function staticTitle(node: ts.Expression | undefined, sourceFile: ts.SourceFile): string | null {
   if (!node) return null;
+  if (ts.isTemplateExpression(node)) {
+    const spans = node.templateSpans.map(
+      (span) => `\${${span.expression.getText(sourceFile)}}${span.literal.text}`,
+    );
+    return node.head.text + spans.join('');
+  }
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isParenthesizedExpression(node)) return staticTitle(node.expression);
+  if (ts.isParenthesizedExpression(node)) return staticTitle(node.expression, sourceFile);
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = staticTitle(node.left);
-    const right = staticTitle(node.right);
+    const left = staticTitle(node.left, sourceFile);
+    const right = staticTitle(node.right, sourceFile);
     return left !== null && right !== null ? left + right : null;
   }
   return null;
@@ -153,7 +162,6 @@ function staticTitle(node: ts.Expression | undefined): string | null {
 
 function dynamicReason(node: ts.Expression | undefined): string {
   if (!node) return 'call has no title argument';
-  if (ts.isTemplateExpression(node)) return 'template literal with a substitution';
   if (ts.isIdentifier(node)) return `title comes from the variable \`${node.text}\``;
   if (ts.isCallExpression(node)) return 'title comes from a function call';
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
@@ -211,7 +219,7 @@ export function extractTestTitles(source: string, relPath: string): ExtractionRe
     }
 
     const titleArgument = node.arguments[0];
-    const title = staticTitle(titleArgument);
+    const title = staticTitle(titleArgument, sourceFile);
     const inheritedSkip = stack.some((frame) => frame.skipped);
     const skipped = info.skipped || inheritedSkip;
 
@@ -254,7 +262,9 @@ export function extractTestTitles(source: string, relPath: string): ExtractionRe
       fullName: fullPath.join(' > '),
       leaf: title,
       modifiers: info.modifiers,
-      parameterized: info.modifiers.includes('each'),
+      parameterized:
+        info.modifiers.includes('each') ||
+        (titleArgument !== undefined && ts.isTemplateExpression(titleArgument)),
       skipped,
     });
 

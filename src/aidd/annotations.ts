@@ -4,17 +4,20 @@ import type { Annotation } from '../types.js';
 /**
  * aidd-guard annotations.
  *
- * HTML comments placed directly under a criterion line. They are an aidd-guard
- * convention and NEVER AIDD syntax. Comments on purpose: a task document is
- * read by the framework's own skills and scored by `spec-validator.yml`, which
- * count headings and bullets. A `#### aidd-guard metadata` block would become a
- * bogus section; a comment cannot.
+ * Written at the end of the criterion, inside its table cell or its bullet. They
+ * are an aidd-guard convention and NEVER AIDD syntax:
  *
- *   - A visitor who submits a valid email receives a confirmation.
+ *   | Happy path | submit a valid email | a confirmation (test: "creates a user") | api |
+ *   | Edge case  | resize the panel | nothing overlaps (evidence: "docs/panel.png") | browser |
+ *   - The legal sign-off is recorded. (non-testable: "Requires a lawyer")
+ *
+ * In the text on purpose. The framework's plan validator refuses any HTML
+ * comment, any unknown heading and any changed table header, so the end of a
+ * cell is the one place a link survives.
+ *
+ * The HTML comment aidd-guard 0.1 wrote under a criterion is still read:
+ *
  *     <!-- aidd-guard:test="creates a user with a valid email" -->
- *
- *   - [ ] The legal sign-off is recorded.
- *     <!-- aidd-guard:non-testable reason="Requires a human legal assessment" -->
  *
  * The grammar is deliberately rigid. A typo that makes a selector invisible is
  * the worst possible outcome, so anything unrecognized is an error rather than
@@ -50,6 +53,28 @@ const VERB = /^([a-z][a-z0-9-]*)/;
 
 const KNOWN_VERBS = new Set(['test', 'non-testable']);
 
+/** `(test: "...")` closing a criterion. */
+const INLINE = /\((test|evidence|non-testable):\s*"((?:[^"\\]|\\.)*)"\)$/;
+/** One of ours, misspelled or misplaced. Prose like "(test of line 3)" is not. */
+const INLINE_LOOSE = /\((?:test|evidence|non-testable)\s*:/;
+
+/**
+ * Takes the annotations off the end of a criterion. What is left is the text
+ * its id is derived from, so linking a criterion never changes its id.
+ */
+export function splitInline(text: string): { text: string; inline: string[] } {
+  const inline: string[] = [];
+  let rest = text.trimEnd();
+  for (let match = INLINE.exec(rest); match; match = INLINE.exec(rest)) {
+    inline.unshift(match[0]);
+    rest = rest.slice(0, match.index).trimEnd();
+  }
+  // Attached rather than dropped, so that `parseAnnotations` reports it.
+  const loose = INLINE_LOOSE.exec(rest);
+  if (loose) inline.push(rest.slice(loose.index));
+  return { text: rest, inline };
+}
+
 /** True when a line carries our namespace, whatever its content. */
 export function isAnnotationLine(text: string): boolean {
   const comment = HTML_COMMENT.exec(text);
@@ -73,6 +98,12 @@ export function parseAnnotations(lines: readonly AnnotationLine[]): AnnotationPa
   const found: Annotation[] = [];
 
   for (const { text, line } of lines) {
+    if (INLINE_LOOSE.test(text) && !HTML_COMMENT.test(text)) {
+      const annotation = parseInline(text, line, errors);
+      if (annotation) found.push(annotation);
+      continue;
+    }
+
     const comment = HTML_COMMENT.exec(text);
     if (!comment) continue;
 
@@ -85,6 +116,34 @@ export function parseAnnotations(lines: readonly AnnotationLine[]): AnnotationPa
   }
 
   return { annotation: reconcile(found, errors), errors };
+}
+
+function parseInline(text: string, line: number, errors: AnnotationError[]): Annotation | null {
+  const match = INLINE.exec(text);
+  if (!match || match.index !== 0) {
+    errors.push({
+      code: 'E_ANNOTATION_SYNTAX',
+      message:
+        'Malformed annotation. Expected (test: "title"), (evidence: "path") or ' +
+        '(non-testable: "why"), with double quotes, at the very end of the criterion.',
+      line,
+    });
+    return null;
+  }
+
+  const value = unescape(match[2] ?? '').trim();
+  if (value === '') {
+    errors.push({
+      code: match[1] === 'non-testable' ? 'E_ANNOTATION_EMPTY_REASON' : 'E_ANNOTATION_SYNTAX',
+      message: `Empty ${match[1]} annotation. Say what it points at, or remove it.`,
+      line,
+    });
+    return null;
+  }
+
+  if (match[1] === 'test') return { kind: 'test', selector: value, line };
+  if (match[1] === 'evidence') return { kind: 'evidence', path: value, line };
+  return { kind: 'non-testable', reason: value, line };
 }
 
 function parseDirective(
@@ -163,15 +222,15 @@ function reconcile(found: readonly Annotation[], errors: AnnotationError[]): Ann
     if (extra.kind === first.kind) {
       errors.push({
         code: 'E_ANNOTATION_DUPLICATE',
-        message: `Duplicate aidd-guard:${extra.kind} directive on the same criterion.`,
+        message: `Duplicate ${extra.kind} annotation on the same criterion.`,
         line: extra.line,
       });
     } else {
       errors.push({
         code: 'E_ANNOTATION_CONFLICT',
         message:
-          'aidd-guard:test and aidd-guard:non-testable are mutually exclusive. ' +
-          'A criterion is either linked to a test or declared not testable.',
+          `${first.kind} and ${extra.kind} are mutually exclusive. ` +
+          'A criterion names one test, one evidence file, or one reason.',
         line: extra.line,
       });
     }

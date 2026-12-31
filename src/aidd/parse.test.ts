@@ -158,10 +158,10 @@ describe('what a naive reader gets wrong', () => {
     expect(parsed.criteria[0]?.endLine).toBe(2);
   });
 
-  it('carries the indentation of a nested criterion', () => {
+  it('carries where the text of a nested criterion ends', () => {
     const parsed = parseDocument('  - [ ] Nested under something.', 'plan.md');
 
-    expect(parsed.criteria[0]?.indent).toBe(2);
+    expect(parsed.criteria[0]?.insertAt).toBe(31);
     expect(parsed.criteria[0]?.endLine).toBe(1);
   });
 
@@ -256,5 +256,92 @@ describe('robustness', () => {
     const start = performance.now();
     parseDocument(`## Done-when\n${text}`, 'spec.md');
     expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe('phase tables', () => {
+  const phase = (status: string, ...rows: string[]): string =>
+    [
+      '---',
+      `status: ${status}`,
+      '---',
+      '',
+      '## Test Scope',
+      '',
+      '| Scenario | Action | Observable outcome | Actor |',
+      '| --- | --- | --- | --- |',
+      ...rows,
+      '',
+      '## Test acceptance criteria',
+      '',
+      '| Task | Acceptance criteria |',
+      '| ---- | ------------------- |',
+      '| 1 | every row above passes |',
+    ].join('\n');
+
+  it('reads a Test Scope row as one behaviour, and skips setup and teardown', () => {
+    const { criteria } = parseDocument(
+      phase(
+        'done',
+        '| Setup | a temp folder | ready | system |',
+        '| Edge case | an empty file | exits 2 | cli |',
+        '| Teardown | remove it | baseline restored | system |',
+      ),
+      'phase-1.md',
+    );
+
+    expect(criteria).toHaveLength(1);
+    expect(criteria[0]).toMatchObject({
+      source: 'test-scope',
+      section: 'Test Scope',
+      text: 'an empty file → exits 2',
+      line: 10,
+      insertAt: 37,
+    });
+  });
+
+  it('falls back to the acceptance table when no behaviour is listed', () => {
+    const { criteria } = parseDocument(phase('done'), 'phase-1.md');
+    expect(criteria.map(({ source, text }) => [source, text])).toEqual([
+      ['acceptance', 'every row above passes'],
+    ]);
+  });
+
+  it('takes the claim from the phase status', () => {
+    const claimed = (status: string) =>
+      parseDocument(phase(status, '| Edge case | a | b | cli |'), 'phase-1.md').criteria[0]
+        ?.claimed;
+
+    expect(claimed('done')).toBe(true);
+    expect(claimed('implemented')).toBe(true);
+    expect(claimed('pending')).toBe(false);
+  });
+
+  it('keeps an escaped pipe inside its cell', () => {
+    const { criteria } = parseDocument(
+      phase('done', '| Edge case | `a \\| b` | c (test: "x \\| y") | cli |'),
+      'phase-1.md',
+    );
+    expect(criteria[0]?.text).toBe('`a \\| b` → c');
+    expect(criteria[0]?.attached[0]?.text).toBe('(test: "x \\| y")');
+  });
+
+  it('drops an unfilled slot, but not a criterion that quotes one', () => {
+    const { criteria, warnings } = parseDocument(
+      phase(
+        'pending',
+        '| Happy path | {{action}} | {{observable outcome}} | cli |',
+        '| Edge case | template `# T {{x}}` | no finding | cli |',
+      ),
+      'phase-1.md',
+    );
+
+    expect(criteria.map(({ text }) => text)).toEqual(['template `# T {{x}}` → no finding']);
+    expect(warnings[0]?.code).toBe('W_PLACEHOLDER');
+  });
+
+  it('ignores any other table', () => {
+    const content = ['## Impact', '| Action | Observable outcome |', '| --- | --- |', '| a | b |'];
+    expect(texts(content.join('\n'))).toEqual([]);
   });
 });

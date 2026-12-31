@@ -32,16 +32,16 @@ describe('a repository that uses selectors', () => {
     expect(report.summary.total).toBe(7);
   });
 
-  it('passes a criterion linked by a leaf selector', async () => {
+  it('references a criterion linked by a leaf selector', async () => {
     const { report } = await runCheck({ cwd: linked });
     const result = find(report.results, 'produces a JSON file');
 
-    expect(result.verdict).toBe('pass');
+    expect(result.verdict).toBe('referenced');
     expect(result.reason).toBe('selector');
     expect(result.match.test?.fullName).toBe('export > writes the export as JSON');
   });
 
-  it('passes a criterion linked by a full name selector', async () => {
+  it('references a criterion linked by a full name selector', async () => {
     const { report } = await runCheck({ cwd: linked });
     expect(find(report.results, 'anonymous visitor').reason).toBe('selector');
   });
@@ -54,7 +54,7 @@ describe('a repository that uses selectors', () => {
     expect(result.nonTestableReason).toBe('Requires a human legal assessment');
   });
 
-  it('never reads a skipped test as coverage', async () => {
+  it('never reads a skipped test as a reference', async () => {
     const { report } = await runCheck({ cwd: linked });
     const result = find(report.results, 'The export streams rows');
 
@@ -71,8 +71,8 @@ describe('a repository that uses selectors', () => {
       'A large account streams rows instead of buffering them, so a thirty thousand row ' +
         'account behaves like a small one.',
     );
-    // The best candidate is there but too far to assert coverage on: that band
-    // is a work queue, not a pass.
+    // The best candidate is there but too far to call a reference: that band
+    // is a work queue, not a reference.
     expect(result.verdict).toBe('uncertain');
   });
 
@@ -92,11 +92,53 @@ describe('a repository that uses selectors', () => {
     expect(find(report.results, 'produces a JSON file').claimed).toBeNull();
   });
 
-  it('counts a ticked box with no test behind it', async () => {
+  it('counts a ticked box that names no test', async () => {
     const { report } = await runCheck({ cwd: linked });
 
     expect(report.summary.claimed).toBe(1);
     expect(report.summary.claimedUnlinked).toBe(1);
+  });
+});
+
+describe('a phase written from the current template', () => {
+  const phase = path.join(fixtures, 'phase');
+
+  it('reads each behaviour of the Test Scope table once', async () => {
+    const { report } = await runCheck({ cwd: phase });
+    expect(report.summary.total).toBe(6);
+    expect(report.summary.claimed).toBe(6);
+  });
+
+  it('flags a link whose test shares no word with the criterion', async () => {
+    const { report } = await runCheck({ cwd: phase });
+
+    expect(find(report.results, 'anonymous visitor')).toMatchObject({
+      verdict: 'referenced',
+      unrelated: true,
+    });
+    expect(find(report.results, 'export the account')).toMatchObject({
+      verdict: 'referenced',
+      unrelated: false,
+    });
+  });
+
+  it('accepts evidence other than a test only when the file exists', async () => {
+    const { report } = await runCheck({ cwd: phase });
+
+    expect(find(report.results, 'in a browser')).toMatchObject({
+      verdict: 'skip',
+      reason: 'evidence',
+      evidence: 'docs/download-review.md',
+    });
+    expect(find(report.results, 'disk is full')).toMatchObject({
+      verdict: 'fail',
+      reason: 'evidence-missing',
+    });
+  });
+
+  it('refuses a selector whose title occurs twice, rather than picking one', async () => {
+    const { report } = await runCheck({ cwd: phase });
+    expect(find(report.results, 'network drops').reason).toBe('selector-ambiguous');
   });
 });
 
@@ -109,7 +151,7 @@ describe('gates', () => {
     const { exitCode, report } = await runCheck({ cwd: linked, failClaimed: true });
 
     expect(exitCode).toBe(EXIT_GATE);
-    expect(report.gates.violations[0]).toContain('ticked criterion has no test behind it');
+    expect(report.gates.violations[0]).toContain('1 criterion marked done names no test');
   });
 
   it('exits 1 when --fail-on names a verdict that occurred', async () => {
@@ -121,7 +163,7 @@ describe('gates', () => {
     const { report } = await runCheck({ cwd: linked, requireSelector: true });
 
     expect(report.summary.failMissingSelector).toBe(4);
-    expect(report.summary.pass).toBe(2);
+    expect(report.summary.referenced).toBe(2);
   });
 });
 

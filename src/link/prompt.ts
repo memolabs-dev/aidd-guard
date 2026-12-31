@@ -21,7 +21,7 @@ function renderWith(
   total: number,
 ): string {
   const { criterion } = proposal;
-  const claim = criterion.claimed === true ? '  [ticked]' : '';
+  const claim = criterion.claimed === true ? '  [done]' : '';
   const lines = [
     '',
     `[${index}/${total}] ${criterion.text}${claim}`,
@@ -51,6 +51,7 @@ function renderWith(
     '',
     '  1-9 link to that test     /word search the test titles',
     '  t <title> link to a title you type',
+    '  e <path> proven by that file instead of a test',
     '  n <reason> not testable   s skip   q quit and write what is done',
     '',
   );
@@ -84,6 +85,10 @@ function parse(
 
   if (head === 't') {
     return tail === '' ? 'retry' : { kind: 'test', selector: tail };
+  }
+
+  if (head === 'e') {
+    return tail === '' ? 'retry' : { kind: 'evidence', path: tail };
   }
 
   if (head === 'n') {
@@ -160,7 +165,7 @@ export function createTerminalAsk(
       const choice = parse(answer, proposal, shown);
 
       if (choice === 'retry') {
-        write('  Not understood. Enter a number, /word, or t/n/s/q.\n');
+        write('  Not understood. Enter a number, /word, or t/e/n/s/q.\n');
         continue;
       }
       if (choice.kind === 'search') {

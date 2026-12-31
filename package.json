@@ -1,7 +1,7 @@
 {
   "name": "@zoanlogia/aidd-guard",
-  "version": "0.1.0",
-  "description": "Deterministically report which AIDD acceptance criteria are covered by a Vitest or Jest test. Never runs the tests, never calls an LLM.",
+  "version": "0.2.0",
+  "description": "Deterministically report which AIDD acceptance criteria name a Vitest or Jest test that exists. Never runs the tests, never calls an LLM.",
   "keywords": [
     "aidd",
     "ai-driven-development",
@@ -61,10 +61,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/guillaume-flambard/aidd-guard.git"
+    "url": "git+https://github.com/memolabs-dev/aidd-guard.git"
   },
-  "homepage": "https://github.com/guillaume-flambard/aidd-guard#readme",
+  "homepage": "https://github.com/memolabs-dev/aidd-guard#readme",
   "bugs": {
-    "url": "https://github.com/guillaume-flambard/aidd-guard/issues"
+    "url": "https://github.com/memolabs-dev/aidd-guard/issues"
   }
 }

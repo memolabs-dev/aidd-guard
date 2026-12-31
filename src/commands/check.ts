@@ -29,8 +29,8 @@ export interface CheckInput extends DiscoveryOptions {
   runner?: Runner | undefined;
   requireSelector?: boolean | undefined;
   failOn?: Verdict[] | undefined;
-  minPass?: number | null | undefined;
-  minCoverage?: number | null | undefined;
+  minReferenced?: number | null | undefined;
+  minReferencedPct?: number | null | undefined;
   failClaimed?: boolean | undefined;
   passThreshold?: number | undefined;
   uncertainThreshold?: number | undefined;
@@ -95,6 +95,7 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
     uncertainThreshold: input.uncertainThreshold ?? DEFAULT_UNCERTAIN_THRESHOLD,
     minSharedTerms: input.minSharedTerms ?? DEFAULT_MIN_SHARED_TERMS,
     heuristic: input.requireSelector !== true,
+    hasFile: discovery.hasFile,
   };
 
   const index = buildTestIndex(titles);
@@ -102,7 +103,8 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
   const results: CriterionResult[] = criteria.map((criterion) => {
     const match = matchCriterion(criterion, index, options);
     const verdict = decideVerdict(match.reason);
-    outcomes.push({ verdict, reason: match.reason, claimed: criterion.claimed });
+    const unrelated = match.reason === 'selector' && match.best?.sharedTerms.length === 0;
+    outcomes.push({ verdict, reason: match.reason, claimed: criterion.claimed, unrelated });
 
     return {
       id: criterion.id,
@@ -115,6 +117,8 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
       claimed: criterion.claimed,
       location: { file: criterion.file, line: criterion.line },
       selector: criterion.annotation?.kind === 'test' ? criterion.annotation.selector : null,
+      unrelated,
+      evidence: criterion.annotation?.kind === 'evidence' ? criterion.annotation.path : null,
       nonTestableReason:
         criterion.annotation?.kind === 'non-testable' ? criterion.annotation.reason : null,
       match: {
@@ -131,10 +135,15 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
 
   const summary = summarize(outcomes);
   const failOn = input.failOn ?? [];
-  const minPass = input.minPass ?? null;
-  const minCoverage = input.minCoverage ?? null;
+  const minReferenced = input.minReferenced ?? null;
+  const minReferencedPct = input.minReferencedPct ?? null;
   const failClaimed = input.failClaimed === true;
-  const gates = evaluateGates(summary, { failOn, minPass, minCoverage, failClaimed });
+  const gates = evaluateGates(summary, {
+    failOn,
+    minReferenced,
+    minReferencedPct,
+    failClaimed,
+  });
 
   const report: Report = {
     schemaVersion: SCHEMA_VERSION,
@@ -150,8 +159,8 @@ export async function runCheck(input: CheckInput): Promise<CheckOutcome> {
     },
     options: {
       failOn,
-      minPass,
-      minCoverage,
+      minReferenced,
+      minReferencedPct,
       failClaimed,
       heuristic: options.heuristic,
       passThreshold: options.passThreshold,

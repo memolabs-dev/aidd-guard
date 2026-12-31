@@ -5,7 +5,7 @@ import { jaccard, normalize, roundScore, sharedTerms, type NormalizedTitle } fro
  * Matching a criterion to a test.
  *
  * Order of decision, and nothing else decides:
- *   1. `non-testable` wins outright.
+ *   1. `non-testable` wins outright, and evidence only has to exist.
  *   2. An explicit selector is looked up exactly, first against the full name
  *      `describe > describe > it`, then against the leaf title.
  *   3. With `--require-selector`, a criterion without a selector fails here.
@@ -27,6 +27,8 @@ export interface MatchOptions {
   minSharedTerms: number;
   /** `false` under `--require-selector`. */
   heuristic: boolean;
+  /** Does this evidence file exist? Injected, so matching never reads a disk. */
+  hasFile: (relativePath: string) => boolean;
 }
 
 export const DEFAULT_MATCH_OPTIONS: MatchOptions = {
@@ -34,6 +36,7 @@ export const DEFAULT_MATCH_OPTIONS: MatchOptions = {
   uncertainThreshold: DEFAULT_UNCERTAIN_THRESHOLD,
   minSharedTerms: DEFAULT_MIN_SHARED_TERMS,
   heuristic: true,
+  hasFile: () => false,
 };
 
 interface IndexedTitle {
@@ -112,10 +115,20 @@ export function matchCriterion(
     return { reason: 'non-testable', best: null, runnersUp: [] };
   }
 
+  if (annotation?.kind === 'evidence') {
+    const reason = options.hasFile(annotation.path) ? 'evidence' : 'evidence-missing';
+    return { reason, best: null, runnersUp: [] };
+  }
+
   if (annotation?.kind === 'test') {
     const matches = bySelector(annotation.selector, index);
     const candidates = matches
-      .map((title) => toCandidate(title, 1, 'fullName', [], index))
+      .map((title) => {
+        // Not used to decide anything: a selector is exact. Carried so the
+        // report can point at a link whose two ends have no word in common.
+        const terms = sharedTerms(normalize(criterion.text), normalize(title.fullName).set);
+        return toCandidate(title, 1, 'fullName', terms, index);
+      })
       .sort(compare);
 
     const [best] = candidates;
@@ -156,7 +169,7 @@ export function matchCriterion(
 
   if (best.score >= options.passThreshold && best.sharedTerms.length >= options.minSharedTerms) {
     // A skipped test is exactly the state aidd-guard exists to reveal, so it
-    // never counts as coverage.
+    // never counts as a reference.
     if (best.skipped) return { reason: 'matched-test-skipped', best, runnersUp };
     return { reason: 'heuristic', best, runnersUp };
   }

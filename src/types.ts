@@ -3,18 +3,20 @@
 /**
  * Where a criterion was written.
  *
- * The two carriers are not interchangeable. A `done-when` line states an
- * outcome a spec promised. A `checkbox` line states a phase's acceptance
- * criterion, and it carries something a spec line cannot: someone ticked it.
+ * A `done-when` line states an outcome a spec promised. A `test-scope` row is a
+ * behaviour a phase has to prove, an `acceptance` row the criterion of one of
+ * its tasks. A `checkbox` line is how plans carried criteria before phases had
+ * tables.
  */
-export type CriterionSource = 'done-when' | 'checkbox';
+export type CriterionSource = 'done-when' | 'checkbox' | 'test-scope' | 'acceptance';
 
 /**
- * An aidd-guard extension, never AIDD syntax: an HTML comment placed directly
- * under the criterion line.
+ * An aidd-guard extension, never AIDD syntax: `(test: "title")` at the end of
+ * the criterion, or the older HTML comment under it.
  */
 export type Annotation =
   | { kind: 'test'; selector: string; line: number }
+  | { kind: 'evidence'; path: string; line: number }
   | { kind: 'non-testable'; reason: string; line: number };
 
 /** One line of a task document, turned into a checkable criterion. */
@@ -37,13 +39,14 @@ export interface Criterion {
   line: number;
   /** 1-based line of its last line, equal to `line` unless the criterion wrapped. */
   endLine: number;
-  /** Columns of indentation before the bullet marker. */
-  indent: number;
+  /** Column of `endLine` where an annotation is written: the end of the text. */
+  insertAt: number;
   /**
-   * `true` when the box was ticked, `false` when it was not, `null` for a
-   * `done-when` line, which has no box.
+   * `true` when the document says this is done: a ticked box, or a table row in
+   * a phase whose status is `done` or `implemented`. `null` when the document
+   * says nothing either way, as for a `done-when` line.
    *
-   * A ticked box is a claim that the work is done. A claim with no test behind
+   * It is a claim that the work is done. A claim with no test behind
    * it is the single most interesting thing this tool can report, so it is
    * carried all the way to the report rather than folded into the verdict.
    */
@@ -67,13 +70,17 @@ export interface TestTitle {
   /** Last segment of the path. */
   leaf: string;
   modifiers: TestModifier[];
-  /** `.each`: the title is a template (`%s`, `$name`), never expanded. */
+  /** The title is a template (`%s`, `$name`, `${host}`), never expanded. */
   parameterized: boolean;
   /** Skipped directly, or inherited from a skipped suite. */
   skipped: boolean;
 }
 
-export type Verdict = 'pass' | 'uncertain' | 'fail' | 'skip';
+/**
+ * `referenced`, never "pass" or "verified": a test is named and it exists. That
+ * its assertions prove the criterion is a judgement this tool cannot make.
+ */
+export type Verdict = 'referenced' | 'uncertain' | 'fail' | 'skip';
 
 /**
  * Why this verdict. Orthogonal to the verdict itself: three different `fail`
@@ -98,6 +105,10 @@ export type MatchReason =
   | 'matched-test-skipped'
   /** `--require-selector` is on and this criterion has no selector. */
   | 'missing-selector'
+  /** Proven by something other than a test, and that file exists. */
+  | 'evidence'
+  /** The evidence file does not exist in the repository. */
+  | 'evidence-missing'
   /** Marked `non-testable` with a reason. */
   | 'non-testable';
 

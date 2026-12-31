@@ -98,7 +98,7 @@ describe('output and exit codes', () => {
   it('says a claim proves nothing, first, in the terminal report', async () => {
     capture();
     await main(['check'], linked);
-    expect(out).toContain('ticked criterion has no test behind it');
+    expect(out).toContain('1 criterion marked done names no test');
   });
 
   it('never emits colour when asked not to', async () => {

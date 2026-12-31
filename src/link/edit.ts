@@ -1,3 +1,4 @@
+import { splitInline } from '../aidd/annotations.js';
 import { AiddGuardError } from '../errors.js';
 
 /**
@@ -7,39 +8,43 @@ import { AiddGuardError } from '../errors.js';
  * thing this tool does that is not read-only, so the transformation has to be
  * inspectable in a test without touching a disk.
  *
- * The edit is deliberately minimal: one comment line, indented under the
- * criterion it belongs to, inserted after the criterion's last line. Nothing
- * else on the page moves. No blank line is added either, because a blank line
- * between a bullet and its comment is what turns a tight list into a loose one
- * in every markdown renderer.
+ * The edit is deliberately minimal: a few characters at the end of the
+ * criterion, inside its table cell or its bullet. No line is added and nothing
+ * else on the page moves, which is what keeps the document valid against the
+ * framework's own templates.
  */
 
 export interface LinkEdit {
-  /** 1-based line after which the comment goes: the criterion's last line. */
+  /** 1-based line the annotation goes on: the criterion's last line. */
   line: number;
-  /** Columns of indentation the criterion itself carries. */
-  indent: number;
-  /** The full comment, without its newline and without its indentation. */
+  /** Column it goes at: the end of the criterion's text. */
+  insertAt: number;
   annotation: string;
 }
 
+/** Double-quoted, with pipes escaped so that a table cell stays one cell. */
+function quote(value: string): string {
+  return JSON.stringify(value).replaceAll('|', '\\|');
+}
+
 export function testAnnotation(selector: string): string {
-  return `<!-- aidd-guard:test=${JSON.stringify(selector)} -->`;
+  return `(test: ${quote(selector)})`;
+}
+
+export function evidenceAnnotation(path: string): string {
+  return `(evidence: ${quote(path)})`;
 }
 
 export function nonTestableAnnotation(reason: string): string {
-  return `<!-- aidd-guard:non-testable reason=${JSON.stringify(reason)} -->`;
+  return `(non-testable: ${quote(reason)})`;
 }
 
-/** A bullet or a checkbox: what a criterion's last line may look like. */
-const CRITERION_TAIL = /\S/;
-const ANNOTATION = /^\s*<!--\s*aidd-guard:/;
+const COMMENT_ANNOTATION = /^\s*<!--\s*aidd-guard:/;
 
 /**
  * Applies edits to one document source.
  *
- * Edits are applied from the bottom up, so an insertion never shifts the line
- * numbers of the ones still to come.
+ * One edit per line at most, so none of them can shift another.
  */
 export function applyEdits(source: string, edits: readonly LinkEdit[], file: string): string {
   if (edits.length === 0) return source;
@@ -47,21 +52,21 @@ export function applyEdits(source: string, edits: readonly LinkEdit[], file: str
   const newline = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = source.replace(/\r\n/g, '\n').split('\n');
 
-  const ordered = [...edits].sort((left, right) => right.line - left.line);
-  let previous: number | null = null;
+  const edited = new Set<number>();
 
-  for (const edit of ordered) {
-    if (previous !== null && edit.line === previous) {
+  for (const edit of edits) {
+    if (edited.has(edit.line)) {
       throw new AiddGuardError('E_LINK_CONFLICT', 'Two annotations for the same criterion.', {
         file,
         line: edit.line,
       });
     }
-    previous = edit.line;
+    edited.add(edit.line);
 
     const index = edit.line - 1;
     const anchor = lines[index];
-    if (anchor === undefined || !CRITERION_TAIL.test(anchor)) {
+    const before = anchor?.slice(0, edit.insertAt) ?? '';
+    if (anchor === undefined || before.length < edit.insertAt || !/\S$/.test(before)) {
       // The file changed under us between the read and the write. Refusing is
       // the only safe answer: a blind insert would land in another criterion.
       throw new AiddGuardError(
@@ -72,15 +77,18 @@ export function applyEdits(source: string, edits: readonly LinkEdit[], file: str
     }
 
     const next = lines[index + 1];
-    if (next !== undefined && ANNOTATION.test(next)) {
+    if (
+      splitInline(before).inline.length > 0 ||
+      (next !== undefined && COMMENT_ANNOTATION.test(next))
+    ) {
       throw new AiddGuardError(
         'E_LINK_CONFLICT',
         'This criterion already carries an annotation. Nothing is ever overwritten.',
-        { file, line: edit.line + 1 },
+        { file, line: edit.line },
       );
     }
 
-    lines.splice(index + 1, 0, `${' '.repeat(edit.indent + 2)}${edit.annotation}`);
+    lines[index] = `${before} ${edit.annotation}${anchor.slice(edit.insertAt)}`;
   }
 
   return lines.join(newline);

@@ -38,7 +38,7 @@ const criterion: Criterion = {
   file: 'plan.md',
   line: 12,
   endLine: 12,
-  indent: 0,
+  insertAt: 38,
   claimed: true,
   annotation: null,
 };
@@ -51,11 +51,11 @@ const proposal = (candidates: Candidate[] = [candidate()]): LinkProposal => ({
 });
 
 describe('what the operator sees', () => {
-  it('shows the criterion, where it lives, and that it was ticked', () => {
+  it('shows the criterion, where it lives, and that it is marked done', () => {
     const screen = render(proposal(), 1, 9);
 
     expect(screen).toContain('[1/9] The export produces a JSON file.');
-    expect(screen).toContain('[ticked]');
+    expect(screen).toContain('[done]');
     expect(screen).toContain('plan.md:12');
   });
 

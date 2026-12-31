@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -32,9 +32,8 @@ const EXCLUDED_DIRECTORIES = new Set([
 ]);
 
 /**
- * The three carriers AIDD actually writes, measured on the framework
- * repository: `spec.md` holds Done-when, `plan.md` and `phase-N.md` hold the
- * acceptance checkboxes. A `review.md` or a `brainstorm.md` also contains
+ * The documents that carry criteria: `spec.md` holds Done-when, `phase-N.md` the
+ * Test Scope and acceptance tables, and older plans hold checkboxes. A `review.md` or a `brainstorm.md` also contains
  * boxes, but they track a reading, not a promise about the product, so they
  * stay out unless `--docs` asks for them.
  */
@@ -91,6 +90,8 @@ export interface Discovery {
   /** Relative paths of `vitest.config.*`, `vitest.workspace.*`, `jest.config.*`. */
   runnerConfigFiles: string[];
   relative(absolutePath: string): string;
+  /** True for an existing file, given relative to cwd and inside it. */
+  hasFile(relativePath: string): boolean;
 }
 
 const RUNNER_CONFIG = /^(vitest\.(config|workspace)\.[cm]?[jt]s|jest\.config\.([cm]?[jt]s|json))$/;
@@ -292,5 +293,10 @@ export async function discover(options: DiscoveryOptions): Promise<Discovery> {
     manifests,
     runnerConfigFiles,
     relative: (absolutePath: string) => toRelativePosix(cwd, absolutePath),
+    hasFile: (relativePath: string) => {
+      const target = path.resolve(cwd, relativePath);
+      if (!target.startsWith(cwd + path.sep)) return false;
+      return statSync(target, { throwIfNoEntry: false })?.isFile() ?? false;
+    },
   };
 }

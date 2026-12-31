@@ -5,7 +5,13 @@ import { parseDocument } from '../aidd/parse.js';
 import { buildCriteria } from '../criteria.js';
 import { discover, type DiscoveryOptions } from '../discovery.js';
 import { AiddGuardError, AnnotationErrors } from '../errors.js';
-import { applyEdits, nonTestableAnnotation, testAnnotation, type LinkEdit } from '../link/edit.js';
+import {
+  applyEdits,
+  evidenceAnnotation,
+  nonTestableAnnotation,
+  testAnnotation,
+  type LinkEdit,
+} from '../link/edit.js';
 import {
   buildTestIndex,
   DEFAULT_MATCH_OPTIONS,
@@ -52,6 +58,7 @@ export interface LinkProposal {
 
 export type LinkChoice =
   | { kind: 'test'; selector: string }
+  | { kind: 'evidence'; path: string }
   | { kind: 'non-testable'; reason: string }
   | { kind: 'skip' }
   | { kind: 'quit' };
@@ -68,7 +75,7 @@ export interface LinkInput extends DiscoveryOptions {
   dryRun?: boolean | undefined;
   /** Minimum score for a candidate to be offered at all. */
   minScore?: number | undefined;
-  /** Only walk criteria whose box is already ticked. */
+  /** Only walk criteria the document says are done. */
   claimedOnly?: boolean | undefined;
   /**
    * `confidence` walks the best-ranked criteria first, which is what makes a
@@ -90,6 +97,7 @@ export interface LinkResult {
   /** Criteria that had no annotation when the run started. */
   considered: number;
   linked: (LinkRecord & { selector: string })[];
+  evidenced: (LinkRecord & { path: string })[];
   markedNonTestable: (LinkRecord & { reason: string })[];
   skipped: number;
   /** Criteria never reached, because the operator quit or a limit was hit. */
@@ -172,7 +180,7 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
   // human decision, and this command never overwrites one.
   const unlinked = criteria.filter((criterion) => {
     if (criterion.annotation !== null) return false;
-    // `--claimed` walks the contradictions first: a box someone ticked, with
+    // `--claimed` walks the contradictions first: work someone called done, with
     // nothing behind it, is worth more of an operator's attention than a
     // criterion nobody has claimed yet.
     if (input.claimedOnly === true && criterion.claimed !== true) return false;
@@ -203,6 +211,7 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
   const result: LinkResult = {
     considered: unlinked.length,
     linked: [],
+    evidenced: [],
     markedNonTestable: [],
     skipped: 0,
     remaining: 0,
@@ -241,11 +250,13 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
     const annotation =
       choice.kind === 'test'
         ? testAnnotation(choice.selector)
-        : nonTestableAnnotation(choice.reason);
+        : choice.kind === 'evidence'
+          ? evidenceAnnotation(choice.path)
+          : nonTestableAnnotation(choice.reason);
 
     const edit: LinkEdit = {
       line: criterion.endLine,
-      indent: criterion.indent,
+      insertAt: criterion.insertAt,
       annotation,
     };
     const bucket = editsByFile.get(criterion.file);
@@ -255,6 +266,8 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
     const record: LinkRecord = { id: criterion.id, file: criterion.file, text: criterion.text };
     if (choice.kind === 'test') {
       result.linked.push({ ...record, selector: choice.selector });
+    } else if (choice.kind === 'evidence') {
+      result.evidenced.push({ ...record, path: choice.path });
     } else {
       result.markedNonTestable.push({ ...record, reason: choice.reason });
     }

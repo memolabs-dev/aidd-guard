@@ -1,14 +1,19 @@
 import type { CriterionSource } from '../types.js';
 
-import { isAnnotationLine, type AnnotationLine } from './annotations.js';
+import { isAnnotationLine, splitInline, type AnnotationLine } from './annotations.js';
 
 /**
  * The AIDD task-document parser.
  *
- * It reads two carriers, and only two:
+ * It reads three carriers:
  *
  *   1. a bullet under the `## Done-when` heading of a `spec.md`;
- *   2. a `- [ ]` / `- [x]` checkbox anywhere in a plan or phase document.
+ *   2. a row of a phase's `## Test Scope` table, except `Setup` and `Teardown`,
+ *      which prepare a proof and prove nothing. A phase with no such row falls
+ *      back to its `## Test acceptance criteria` table. Never both: the second
+ *      one restates the first per task ("every Test Scope row passes");
+ *   3. a `- [ ]` / `- [x]` checkbox anywhere, which is what plans carried before
+ *      phases had tables.
  *
  * Everything else in the document is ignored on purpose. The template also
  * carries `## Hard constraints`, but a constraint is a bound on the solution,
@@ -45,11 +50,11 @@ export interface ParsedCriterion {
    * as if it belonged to something else.
    */
   endLine: number;
-  /** Columns of indentation before the bullet marker, used when writing back. */
-  indent: number;
-  /** `null` for a `done-when` bullet, which has no box. */
+  /** Column of `endLine` where an annotation is written: the end of the text. */
+  insertAt: number;
+  /** `null` when the document does not say whether this is done. */
   claimed: boolean | null;
-  /** Continuation lines and comments that belong to this criterion. */
+  /** Annotations that belong to this criterion, inline or on their own line. */
   attached: AnnotationLine[];
 }
 
@@ -78,6 +83,71 @@ const COMMENT_CLOSE = /-->/;
 /** A line that is nothing but an unfilled template placeholder. */
 const PLACEHOLDER = /^[{<][^}>]*[}>]$/;
 
+const TABLE_ROW = /^\s*\|/;
+const TABLE_DELIMITER = /^\s*\|[\s:|-]+\|\s*$/;
+/** A pipe that separates cells, as opposed to an escaped one inside a cell. */
+const CELL_SEPARATOR = /(?<!\\)\|/g;
+/** Statuses by which a phase says its work is finished. */
+const DONE_STATUS = new Set(['done', 'implemented']);
+/** Test Scope rows that prepare or clean up, and prove nothing. */
+const NOT_A_BEHAVIOUR = /^(setup|teardown)\b/i;
+
+/** A `{{slot}}` inside backticks is a criterion that talks about templates. */
+function isUnfilled(cell: string): boolean {
+  return PLACEHOLDER.test(cell) || cell.replace(/`[^`]*`/g, '').includes('{{');
+}
+
+interface Cell {
+  text: string;
+  /** Column just after the cell's last character. */
+  end: number;
+}
+
+function cellsOf(raw: string): Cell[] {
+  const pipes = [...raw.matchAll(CELL_SEPARATOR)].map((match) => match.index);
+  return pipes.slice(0, -1).map((pipe, index) => {
+    const content = raw.slice(pipe + 1, pipes[index + 1]);
+    return { text: content.trim(), end: pipe + 1 + content.trimEnd().length };
+  });
+}
+
+/** Which columns of a table hold the criterion, or `null` for any other table. */
+interface TableShape {
+  source: 'test-scope' | 'acceptance';
+  /** Joined with an arrow. The annotation is read from, and written to, the last. */
+  columns: number[];
+  scenario: number;
+}
+
+function tableShape(section: string, header: readonly string[]): TableShape | null {
+  const column = (name: string): number =>
+    header.findIndex((cell) => cell.toLowerCase() === name.toLowerCase());
+
+  if (/^test scope$/i.test(section)) {
+    const columns = [column('Action'), column('Observable outcome')];
+    return columns.includes(-1)
+      ? null
+      : { source: 'test-scope', columns, scenario: column('Scenario') };
+  }
+  if (/^test acceptance criteria$/i.test(section)) {
+    const columns = [column('Acceptance criteria')];
+    return columns.includes(-1) ? null : { source: 'acceptance', columns, scenario: -1 };
+  }
+  return null;
+}
+
+/** `status:` in the front matter, and the line the document body starts at. */
+function frontMatter(lines: readonly string[]): { status: string | null; bodyStart: number } {
+  if (lines[0]?.trim() !== '---') return { status: null, bodyStart: 0 };
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
+  if (end === -1) return { status: null, bodyStart: 0 };
+  const status = lines
+    .slice(1, end)
+    .map((line) => /^status:\s*["']?([\w-]+)/.exec(line)?.[1])
+    .find((value) => value !== undefined);
+  return { status: status?.toLowerCase() ?? null, bodyStart: end + 1 };
+}
+
 /** `## Done-when`, and the spellings a human actually types for it. */
 function isDoneWhenHeading(text: string): boolean {
   return /^done[-\s]?when\b/i.test(text.trim());
@@ -97,9 +167,12 @@ function stripTrailing(text: string): string {
 
 export function parseDocument(content: string, file: string): ParsedDocument {
   const lines = content.split(/\r?\n/);
-  const criteria: ParsedCriterion[] = [];
+  const collected: ParsedCriterion[] = [];
   const warnings: ParseWarning[] = [];
+  const { status, bodyStart } = frontMatter(lines);
+  const phaseDone = status === null ? null : DONE_STATUS.has(status);
 
+  let table: TableShape | null = null;
   let inFence = false;
   let inComment = false;
   let section = '';
@@ -118,12 +191,52 @@ export function parseDocument(content: string, file: string): ParsedDocument {
       current = null;
       return;
     }
-    current.text = current.text.trim();
-    if (current.text !== '') criteria.push(current);
+    const { text, inline } = splitInline(current.text.trim());
+    const { endLine } = current;
+    current.text = text;
+    current.attached.unshift(...inline.map((raw) => ({ text: raw, line: endLine })));
+    if (current.text !== '') collected.push(current);
     current = null;
   };
 
-  for (let index = 0; index < lines.length; index += 1) {
+  const readRow = (raw: string, line: number): void => {
+    const cells = cellsOf(raw);
+    if (TABLE_DELIMITER.test(lines[line] ?? '')) {
+      table = tableShape(
+        section,
+        cells.map((cell) => cell.text),
+      );
+      return;
+    }
+    if (table === null || TABLE_DELIMITER.test(raw)) return;
+    if (NOT_A_BEHAVIOUR.test(cells[table.scenario]?.text.replace(/[*_`]/g, '') ?? '')) return;
+
+    const parts = table.columns.map((column) => cells[column]);
+    const last = parts.at(-1);
+    if (last === undefined) return;
+    const text = parts.map((cell) => cell?.text ?? '').filter((part) => part !== '');
+    if (text.some((part) => isUnfilled(part))) {
+      warnings.push({
+        code: 'W_PLACEHOLDER',
+        message: 'Unfilled template placeholder, not counted as a criterion.',
+        line,
+      });
+      return;
+    }
+    current = {
+      source: table.source,
+      section,
+      text: text.join(' → '),
+      line,
+      endLine: line,
+      insertAt: last.end,
+      claimed: phaseDone,
+      attached: [],
+    };
+    close();
+  };
+
+  for (let index = bodyStart; index < lines.length; index += 1) {
     const raw = lines[index] ?? '';
     const line = index + 1;
 
@@ -147,6 +260,13 @@ export function parseDocument(content: string, file: string): ParsedDocument {
     }
     if (inFence) continue;
 
+    if (TABLE_ROW.test(raw)) {
+      close();
+      readRow(raw, line);
+      continue;
+    }
+    table = null;
+
     const heading = HEADING.exec(raw);
     if (heading) {
       close();
@@ -168,7 +288,7 @@ export function parseDocument(content: string, file: string): ParsedDocument {
         text: stripTrailing(checkbox[3] ?? ''),
         line,
         endLine: line,
-        indent: (checkbox[1] ?? '').length,
+        insertAt: raw.trimEnd().length,
         claimed: box === 'x',
         attached: [],
       };
@@ -185,7 +305,7 @@ export function parseDocument(content: string, file: string): ParsedDocument {
         text: stripTrailing(bullet[2] ?? ''),
         line,
         endLine: line,
-        indent: (bullet[1] ?? '').length,
+        insertAt: raw.trimEnd().length,
         claimed: null,
         attached: [],
       };
@@ -219,6 +339,7 @@ export function parseDocument(content: string, file: string): ParsedDocument {
 
     current.text = `${current.text} ${raw.trim()}`;
     current.endLine = line;
+    current.insertAt = raw.trimEnd().length;
   }
 
   close();
@@ -229,6 +350,11 @@ export function parseDocument(content: string, file: string): ParsedDocument {
       line: lines.length,
     });
   }
+
+  const hasTestScope = collected.some((criterion) => criterion.source === 'test-scope');
+  const criteria = collected.filter(
+    (criterion) => !(hasTestScope && criterion.source === 'acceptance'),
+  );
 
   return { file, criteria, warnings };
 }

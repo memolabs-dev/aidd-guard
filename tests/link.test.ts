@@ -21,10 +21,10 @@ afterEach(async () => {
   await Promise.all(temporaries.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function copyFixture(): Promise<string> {
+async function copyFixture(name = 'linked'): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'aidd-guard-link-'));
   temporaries.push(dir);
-  await cp(path.join(fixtures, 'linked'), dir, { recursive: true });
+  await cp(path.join(fixtures, name), dir, { recursive: true });
   return dir;
 }
 
@@ -98,7 +98,7 @@ describe('what it offers', () => {
 });
 
 describe('what it writes', () => {
-  it('writes the selector, and check then passes that criterion', async () => {
+  it('writes the selector, and check then reads it', async () => {
     const cwd = await copyFixture();
     const { ask } = scripted([{ kind: 'test', selector: 'writes the export as JSON' }]);
     const result = await runLink({ cwd, limit: 1, ask });
@@ -108,7 +108,7 @@ describe('what it writes', () => {
 
     const written = result.linked[0] as { file: string; text: string };
     const source = await readFile(path.join(cwd, written.file), 'utf8');
-    expect(source).toContain('<!-- aidd-guard:test="writes the export as JSON" -->');
+    expect(source).toContain('(test: "writes the export as JSON")');
 
     const { report } = await runCheck({ cwd });
     const criterion = report.results.find((result) => result.text === written.text);
@@ -122,7 +122,24 @@ describe('what it writes', () => {
 
     expect(result.markedNonTestable).toHaveLength(1);
     const source = await readFile(path.join(cwd, result.markedNonTestable[0]!.file), 'utf8');
-    expect(source).toContain('<!-- aidd-guard:non-testable reason="Needs a human" -->');
+    expect(source).toContain('(non-testable: "Needs a human")');
+  });
+
+  it('writes inside a table cell and changes nothing else in the phase', async () => {
+    const cwd = await copyFixture('phase');
+    const file = path.join(cwd, 'aidd_docs/tasks/2026_12/2026_12_01_export/phase-1.md');
+    const before = await readFile(file, 'utf8');
+
+    const { ask } = scripted([{ kind: 'evidence', path: 'docs/download-review.md' }]);
+    const result = await runLink({ cwd, ask });
+
+    expect(result.evidenced).toHaveLength(1);
+    expect(await readFile(file, 'utf8')).toBe(
+      before.replace(
+        '| the archive is served |',
+        '| the archive is served (evidence: "docs/download-review.md") |',
+      ),
+    );
   });
 
   it('writes nothing under --dry-run', async () => {

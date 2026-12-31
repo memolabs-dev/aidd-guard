@@ -1,56 +1,31 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyEdits, nonTestableAnnotation, testAnnotation } from './edit.js';
+import { applyEdits, evidenceAnnotation, nonTestableAnnotation, testAnnotation } from './edit.js';
 
 describe('the annotation it writes', () => {
   it('quotes and escapes the selector', () => {
-    expect(testAnnotation('says "no"')).toBe('<!-- aidd-guard:test="says \\"no\\"" -->');
+    expect(testAnnotation('says "no"')).toBe('(test: "says \\"no\\"")');
   });
 
-  it('writes a non-testable reason', () => {
-    expect(nonTestableAnnotation('needs a human')).toBe(
-      '<!-- aidd-guard:non-testable reason="needs a human" -->',
-    );
+  it('escapes a pipe, so a table cell stays one cell', () => {
+    expect(testAnnotation('a | b')).toBe('(test: "a \\| b")');
+  });
+
+  it('writes an evidence path and a non-testable reason', () => {
+    expect(evidenceAnnotation('docs/panel.md')).toBe('(evidence: "docs/panel.md")');
+    expect(nonTestableAnnotation('needs a human')).toBe('(non-testable: "needs a human")');
   });
 });
 
 describe('applying edits', () => {
-  const source = ['## Done-when', '', '- First criterion.', '- Second criterion.', ''].join('\n');
+  const source = ['## Done-when', '', '- First.', '- Second.', ''].join('\n');
 
-  it('inserts under the criterion, indented past it', () => {
-    const updated = applyEdits(
-      source,
-      [{ line: 3, indent: 0, annotation: '<!-- aidd-guard:test="one" -->' }],
-      'spec.md',
-    );
-
-    expect(updated.split('\n')).toEqual([
-      '## Done-when',
-      '',
-      '- First criterion.',
-      '  <!-- aidd-guard:test="one" -->',
-      '- Second criterion.',
-      '',
-    ]);
-  });
-
-  it('keeps the indentation of a nested criterion', () => {
-    const nested = ['  - [ ] Nested.'].join('\n');
-    const updated = applyEdits(
-      nested,
-      [{ line: 1, indent: 2, annotation: '<!-- aidd-guard:test="x" -->' }],
-      'plan.md',
-    );
-
-    expect(updated.split('\n')[1]).toBe('    <!-- aidd-guard:test="x" -->');
-  });
-
-  it('applies several edits without shifting the ones still to come', () => {
+  it('writes at the end of the criterion and moves nothing else', () => {
     const updated = applyEdits(
       source,
       [
-        { line: 3, indent: 0, annotation: '<!-- aidd-guard:test="one" -->' },
-        { line: 4, indent: 0, annotation: '<!-- aidd-guard:test="two" -->' },
+        { line: 3, insertAt: 8, annotation: '(test: "one")' },
+        { line: 4, insertAt: 9, annotation: '(test: "two")' },
       ],
       'spec.md',
     );
@@ -58,35 +33,40 @@ describe('applying edits', () => {
     expect(updated.split('\n')).toEqual([
       '## Done-when',
       '',
-      '- First criterion.',
-      '  <!-- aidd-guard:test="one" -->',
-      '- Second criterion.',
-      '  <!-- aidd-guard:test="two" -->',
+      '- First. (test: "one")',
+      '- Second. (test: "two")',
       '',
     ]);
   });
 
-  it('writes after the last line of a criterion that wrapped', () => {
-    const wrapped = ['- [ ] A criterion that runs', '      onto a second line.', ''].join('\n');
+  it('writes inside the cell of a table row', () => {
     const updated = applyEdits(
-      wrapped,
-      [{ line: 2, indent: 0, annotation: '<!-- aidd-guard:test="x" -->' }],
+      '| Edge case | empty file | exits 2 | cli |',
+      [{ line: 1, insertAt: 34, annotation: '(test: "x")' }],
+      'phase-1.md',
+    );
+
+    expect(updated).toBe('| Edge case | empty file | exits 2 (test: "x") | cli |');
+  });
+
+  it('writes after the last line of a criterion that wrapped', () => {
+    const updated = applyEdits(
+      ['- [ ] A criterion that runs', '      onto a second line.', ''].join('\n'),
+      [{ line: 2, insertAt: 25, annotation: '(test: "x")' }],
       'plan.md',
     );
 
-    expect(updated.split('\n')[2]).toBe('  <!-- aidd-guard:test="x" -->');
+    expect(updated.split('\n')[1]).toBe('      onto a second line. (test: "x")');
   });
 
   it('preserves CRLF line endings', () => {
-    const crlf = '- One.\r\n- Two.\r\n';
     const updated = applyEdits(
-      crlf,
-      [{ line: 1, indent: 0, annotation: '<!-- aidd-guard:test="x" -->' }],
+      '- One.\r\n- Two.\r\n',
+      [{ line: 1, insertAt: 6, annotation: '(test: "x")' }],
       'spec.md',
     );
 
-    expect(updated).toContain('\r\n');
-    expect(updated.split('\r\n')[1]).toBe('  <!-- aidd-guard:test="x" -->');
+    expect(updated).toBe('- One. (test: "x")\r\n- Two.\r\n');
   });
 
   it('changes nothing when there is nothing to do', () => {
@@ -95,36 +75,29 @@ describe('applying edits', () => {
 });
 
 describe('refusals', () => {
+  const edit = (line: number, insertAt: number) => ({ line, insertAt, annotation: '(test: "a")' });
+
   it('refuses to annotate the same criterion twice in one run', () => {
-    expect(() =>
-      applyEdits(
-        '- One.',
-        [
-          { line: 1, indent: 0, annotation: '<!-- aidd-guard:test="a" -->' },
-          { line: 1, indent: 0, annotation: '<!-- aidd-guard:test="b" -->' },
-        ],
-        'spec.md',
-      ),
-    ).toThrowError(/Two annotations for the same criterion/);
+    expect(() => applyEdits('- One.', [edit(1, 6), edit(1, 6)], 'spec.md')).toThrowError(
+      /Two annotations for the same criterion/,
+    );
   });
 
-  it('refuses when the line is blank, because the file moved under us', () => {
-    expect(() =>
-      applyEdits(
-        ['- One.', '', '- Two.'].join('\n'),
-        [{ line: 2, indent: 0, annotation: '<!-- aidd-guard:test="a" -->' }],
-        'spec.md',
-      ),
-    ).toThrowError(/changed since it was read/);
+  it('refuses when the text ends elsewhere, because the file moved under us', () => {
+    expect(() => applyEdits('- One.\n\n- Two.', [edit(2, 6)], 'spec.md')).toThrowError(
+      /changed since it was read/,
+    );
   });
 
   it('never overwrites an annotation that is already there', () => {
-    expect(() =>
-      applyEdits(
-        ['- One.', '  <!-- aidd-guard:test="existing" -->'].join('\n'),
-        [{ line: 1, indent: 0, annotation: '<!-- aidd-guard:test="new" -->' }],
-        'spec.md',
-      ),
-    ).toThrowError(/already carries an annotation/);
+    for (const source of [
+      '- One. (test: "existing")',
+      '- One.\n  <!-- aidd-guard:test="existing" -->',
+    ]) {
+      const end = source.split('\n')[0]?.length ?? 0;
+      expect(() => applyEdits(source, [edit(1, end)], 'spec.md')).toThrowError(
+        /already carries an annotation/,
+      );
+    }
   });
 });

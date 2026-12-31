@@ -9,54 +9,59 @@ import {
   type CriterionOutcome,
 } from './verdict.js';
 
-const outcome = (reason: MatchReason, claimed: boolean | null = null): CriterionOutcome => ({
+const outcome = (
+  reason: MatchReason,
+  claimed: boolean | null = null,
+  unrelated = false,
+): CriterionOutcome => ({
   reason,
   verdict: decideVerdict(reason),
   claimed,
+  unrelated,
 });
 
 describe('the verdict table', () => {
   it('decides every reason', () => {
     for (const reason of ALL_REASONS) {
-      expect(decideVerdict(reason)).toMatch(/^(pass|uncertain|fail|skip)$/);
+      expect(decideVerdict(reason)).toMatch(/^(referenced|uncertain|fail|skip)$/);
     }
   });
 
-  it('passes only what a selector or a strong similarity earned', () => {
-    const passing = ALL_REASONS.filter((reason) => decideVerdict(reason) === 'pass');
-    expect(passing.sort()).toEqual(['heuristic', 'selector']);
+  it('calls referenced only what a selector or a strong similarity earned', () => {
+    const referenced = ALL_REASONS.filter((reason) => decideVerdict(reason) === 'referenced');
+    expect(referenced.sort()).toEqual(['heuristic', 'selector']);
   });
 
-  it('never reads a skipped test as coverage', () => {
+  it('never reads a skipped test as a reference', () => {
     expect(decideVerdict('matched-test-skipped')).toBe('fail');
   });
 
-  it('skips only what was declared non-testable with a reason', () => {
+  it('skips only what names evidence or a reason instead of a test', () => {
     const skipping = ALL_REASONS.filter((reason) => decideVerdict(reason) === 'skip');
-    expect(skipping).toEqual(['non-testable']);
+    expect(skipping.sort()).toEqual(['evidence', 'non-testable']);
   });
 });
 
 describe('the summary', () => {
-  it('splits a pass earned by selector from one earned by similarity', () => {
+  it('splits a reference someone wrote from one found by similarity', () => {
     const summary = summarize([outcome('selector'), outcome('heuristic'), outcome('selector')]);
 
-    expect(summary.pass).toBe(3);
-    expect(summary.passBySelector).toBe(2);
-    expect(summary.passByHeuristic).toBe(1);
+    expect(summary.referenced).toBe(3);
+    expect(summary.referencedBySelector).toBe(2);
+    expect(summary.referencedByHeuristic).toBe(1);
   });
 
-  it('excludes declared non-testable criteria from coverage', () => {
+  it('excludes declared non-testable criteria from the percentage', () => {
     const summary = summarize([outcome('selector'), outcome('non-testable')]);
-    expect(summary.coverage).toBe(100);
+    expect(summary.referencedPct).toBe(100);
   });
 
-  it('reads a repository with nothing checkable as fully covered', () => {
-    expect(summarize([outcome('non-testable')]).coverage).toBe(100);
-    expect(summarize([]).coverage).toBe(100);
+  it('reads a repository with nothing checkable as fully referenced', () => {
+    expect(summarize([outcome('non-testable')]).referencedPct).toBe(100);
+    expect(summarize([]).referencedPct).toBe(100);
   });
 
-  it('counts a ticked box with no test behind it', () => {
+  it('counts work marked done with nothing behind it', () => {
     const summary = summarize([
       outcome('no-candidate', true),
       outcome('heuristic-weak', true),
@@ -69,16 +74,27 @@ describe('the summary', () => {
     expect(summary.claimedUnlinked).toBe(2);
   });
 
-  it('does not call a reasoned non-testable claim unproven', () => {
-    const summary = summarize([outcome('non-testable', true)]);
+  it('does not call a claim backed by a reason or a file empty', () => {
+    const summary = summarize([outcome('non-testable', true), outcome('evidence', true)]);
 
-    expect(summary.claimed).toBe(1);
+    expect(summary.claimed).toBe(2);
+    expect(summary.evidenced).toBe(1);
+    expect(summary.claimedUnlinked).toBe(0);
+  });
+});
+
+describe('a reference is not a proof', () => {
+  it('counts apart a link whose two ends share no word, without failing it', () => {
+    const summary = summarize([outcome('selector', true, true), outcome('selector', true)]);
+
+    expect(summary.referencedUnrelated).toBe(1);
+    expect(summary.referenced).toBe(2);
     expect(summary.claimedUnlinked).toBe(0);
   });
 });
 
 describe('the gates', () => {
-  const base = { failOn: [], minPass: null, minCoverage: null, failClaimed: false };
+  const base = { failOn: [], minReferenced: null, minReferencedPct: null, failClaimed: false };
 
   it('passes when nothing is asked', () => {
     expect(evaluateGates(summarize([outcome('no-candidate')]), base).passed).toBe(true);
@@ -89,26 +105,26 @@ describe('the gates', () => {
     const result = evaluateGates(summary, {
       ...base,
       failOn: ['fail', 'uncertain'],
-      minPass: 1,
+      minReferenced: 1,
     });
 
     expect(result.passed).toBe(false);
     expect(result.violations).toHaveLength(3);
   });
 
-  it('fails a ticked box with no test under --fail-claimed', () => {
+  it('fails work marked done with nothing behind it under --fail-claimed', () => {
     const summary = summarize([outcome('no-candidate', true)]);
     const result = evaluateGates(summary, { ...base, failClaimed: true });
 
     expect(result.passed).toBe(false);
-    expect(result.violations[0]).toContain('ticked criterion has no test behind it');
+    expect(result.violations[0]).toContain('1 criterion marked done names no test');
   });
 
-  it('says "criteria have" when more than one claim is unproven', () => {
+  it('agrees in number when more than one claim is empty', () => {
     const summary = summarize([outcome('no-candidate', true), outcome('low-similarity', true)]);
     const result = evaluateGates(summary, { ...base, failClaimed: true });
 
-    expect(result.violations[0]).toContain('2 ticked criteria have no test behind it');
+    expect(result.violations[0]).toContain('2 criteria marked done name no test');
   });
 
   it('leaves --fail-claimed silent when every claim is proven', () => {
@@ -116,9 +132,9 @@ describe('the gates', () => {
     expect(evaluateGates(summary, { ...base, failClaimed: true }).passed).toBe(true);
   });
 
-  it('measures coverage against the whole repository', () => {
+  it('measures the percentage against the whole repository', () => {
     const summary = summarize([outcome('selector'), outcome('no-candidate')]);
-    const result = evaluateGates(summary, { ...base, minCoverage: 80 });
+    const result = evaluateGates(summary, { ...base, minReferencedPct: 80 });
 
     expect(result.passed).toBe(false);
     expect(result.violations[0]).toContain('50%');

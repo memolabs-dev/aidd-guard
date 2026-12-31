@@ -5,7 +5,7 @@ import { AiddGuardError } from '../errors.js';
  * Runner detection.
  *
  * Be clear about what this does NOT do: detection does not change extraction.
- * `describe`, `it` and `test` are spelled the same in Vitest and in Jest, and
+ * `describe`, `it` and `test` are spelled the same in Vitest, Jest and node:test, and
  * we never execute anything, so there is nothing to branch on.
  *
  * It exists for three reasons: it puts a fact in the JSON report, it produces
@@ -13,7 +13,8 @@ import { AiddGuardError } from '../errors.js';
  * analysing such a repository while believing otherwise.
  */
 
-export type Runner = 'vitest' | 'jest';
+/** `node` is `node --test`. It leaves nothing to detect, so it is only ever asked for. */
+export type Runner = 'vitest' | 'jest' | 'node';
 
 export interface RunnerDetection {
   runner: Runner;
@@ -86,7 +87,7 @@ export function detectRunner(
     throw new AiddGuardError(
       'E_RUNNER_NOT_FOUND',
       'No Vitest or Jest setup found under the code root. ' +
-        'Pass --runner vitest|jest if the runner lives somewhere this cannot see.',
+        'Pass --runner vitest|jest|node if the runner lives somewhere this cannot see.',
     );
   }
 

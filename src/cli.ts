@@ -15,6 +15,7 @@ import {
 } from './errors.js';
 import { renderJson } from './report/json.js';
 import { renderTerminal } from './report/terminal.js';
+import type { Runner } from './tests/detect.js';
 import type { Verdict } from './types.js';
 import { VERSION } from './version.js';
 
@@ -29,9 +30,9 @@ import { VERSION } from './version.js';
 
 const USAGE = `aidd-guard ${VERSION}
 
-  Reports which AIDD acceptance criteria are covered by a test.
-  Reads Done-when lines and acceptance checkboxes; never runs your tests,
-  never calls a model. Same input, same bytes.
+  Reports which AIDD acceptance criteria name a test that exists.
+  Reads Done-when lines, Test Scope and acceptance tables, and checkboxes;
+  never runs your tests, never calls a model. Same input, same bytes.
 
 Usage
   aidd-guard check [options]     report what is linked and what is not
@@ -43,12 +44,12 @@ Options for check
                           (default: **/spec.md, **/plan.md, **/phase-*.md)
   --code <path>           Where the tests live (default: the working directory)
   --tests <glob>          Test files, repeatable (default: **/*.{test,spec}.*)
-  --runner vitest|jest    Skip runner detection
+  --runner vitest|jest|node   Skip runner detection (node: node --test)
   --require-selector      A criterion with no explicit selector fails
-  --fail-on <verdicts>    Comma-separated: fail,uncertain,skip,pass
-  --min-pass <n>          Fail under n linked criteria
-  --min-coverage <pct>    Fail under pct% of checkable criteria linked
-  --fail-claimed          Fail when a ticked box has no test behind it
+  --fail-on <verdicts>    Comma-separated: fail,uncertain,skip,referenced
+  --min-referenced <n>    Fail under n criteria that name a test
+  --min-referenced-pct <pct>  The same, as a share of checkable criteria
+  --fail-claimed          Fail when work marked done names no test and no evidence
   --allow-empty           Do not fail when no task document is found
   --format terminal|json  Output shape (default: terminal)
   --verbose               List every criterion, not only what needs an action
@@ -57,7 +58,7 @@ Options for check
 
 Options for link
   --limit <n>             Stop after n criteria
-  --claimed               Only walk criteria whose box is already ticked
+  --claimed               Only walk criteria in work marked done
   --order confidence|document   Best candidates first (default), or file order
   --max-candidates <n>    Candidates offered per criterion (default: 5)
   --min-score <0-1>       Hide candidates scoring below this
@@ -66,20 +67,21 @@ Options for link
 
 Linking a criterion to a test
 
-  - [ ] A visitor who submits a valid email receives a confirmation.
-    <!-- aidd-guard:test="creates a user with a valid email" -->
+  At the end of the criterion, in its table cell or its bullet:
 
-  For something no automated test can cover, say so and say why:
+  | Happy path | submit a valid email | a confirmation (test: "creates a user") | api |
 
-  - [ ] The legal sign-off is recorded.
-    <!-- aidd-guard:non-testable reason="Requires a human legal assessment" -->
+  Proven by something else, or by nothing a machine can check:
+
+  - The panel never overlaps the map. (evidence: "docs/panel-review.md")
+  - The legal sign-off is recorded. (non-testable: "Requires a lawyer")
 
 Exit codes
   0 everything the gates asked for       2 bad input, option or annotation
   1 a gate was violated                  3 aidd-guard's own bug
 `;
 
-const VERDICTS = new Set<Verdict>(['pass', 'uncertain', 'fail', 'skip']);
+const VERDICTS = new Set<Verdict>(['referenced', 'uncertain', 'fail', 'skip']);
 
 interface Parsed {
   command: string | null;
@@ -98,8 +100,8 @@ const VALUE_FLAGS = new Set([
   '--tests',
   '--runner',
   '--fail-on',
-  '--min-pass',
-  '--min-coverage',
+  '--min-referenced',
+  '--min-referenced-pct',
   '--format',
   '--pass-threshold',
   '--uncertain-threshold',
@@ -199,7 +201,7 @@ function verdicts(parsed: Parsed): Verdict[] {
     if (!VERDICTS.has(name as Verdict)) {
       throw new AiddGuardError(
         'E_OPTION',
-        `--fail-on does not know ${JSON.stringify(name)}. Known verdicts: pass, uncertain, fail, skip.`,
+        `--fail-on does not know ${JSON.stringify(name)}. Known verdicts: referenced, uncertain, fail, skip.`,
       );
     }
     out.push(name as Verdict);
@@ -228,8 +230,11 @@ export async function main(argv: readonly string[], cwd: string): Promise<number
   }
 
   const runner = single(parsed, '--runner');
-  if (runner !== undefined && runner !== 'vitest' && runner !== 'jest') {
-    throw new AiddGuardError('E_OPTION', `--runner expects 'vitest' or 'jest', got ${runner}.`);
+  if (runner !== undefined && runner !== 'vitest' && runner !== 'jest' && runner !== 'node') {
+    throw new AiddGuardError(
+      'E_OPTION',
+      `--runner expects 'vitest', 'jest' or 'node', got ${runner}.`,
+    );
   }
 
   const discovery = {
@@ -255,8 +260,8 @@ export async function main(argv: readonly string[], cwd: string): Promise<number
     runner,
     requireSelector: parsed.flags.has('--require-selector'),
     failOn: verdicts(parsed),
-    minPass: integer(parsed, '--min-pass'),
-    minCoverage: integer(parsed, '--min-coverage'),
+    minReferenced: integer(parsed, '--min-referenced'),
+    minReferencedPct: integer(parsed, '--min-referenced-pct'),
     failClaimed: parsed.flags.has('--fail-claimed'),
   });
 
@@ -294,7 +299,7 @@ async function runLinkCommand(
     testGlobs: string[] | undefined;
     allowEmpty: boolean;
   },
-  runner: 'vitest' | 'jest' | undefined,
+  runner: Runner | undefined,
 ): Promise<number> {
   const order: 'confidence' | 'document' = ((): 'confidence' | 'document' => {
     const raw = single(parsed, '--order') ?? 'confidence';
@@ -353,7 +358,8 @@ async function runLinkCommand(
 
   const lines = [
     '',
-    `${result.linked.length} linked, ${result.markedNonTestable.length} marked non-testable, ` +
+    `${result.linked.length} linked, ${result.evidenced.length} proven by a file, ` +
+      `${result.markedNonTestable.length} marked non-testable, ` +
       `${result.skipped} skipped, ${result.remaining} left.`,
   ];
   if (result.dryRun) {

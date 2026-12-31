@@ -1,22 +1,23 @@
 # aidd-guard
 
 Answers one question about a repository, deterministically: **which AIDD
-acceptance criteria are covered by a test?**
+acceptance criteria name a test that exists?**
 
-It reads your task documents and the titles of your Vitest or Jest tests. It
+It reads your task documents and the titles of your Vitest, Jest or `node:test`
+tests. It
 never runs the tests, never imports your code, and never calls a model. The same
 input always produces the same bytes.
 
 ```sh
-npx github:guillaume-flambard/aidd-guard check
+npx github:memolabs-dev/aidd-guard check
 ```
 
 ```
-aidd-guard 0.1.0 · aidd_docs/tasks · 2 documents · 3 test titles (vitest)
+aidd-guard 0.2.0 · aidd_docs/tasks · 2 documents · 3 test titles (vitest)
 
-1 ticked criterion has no test behind it.
+1 criterion marked done names no test and no evidence.
 
-  - The export streams rows instead of buffering them. [ticked]
+  - The export streams rows instead of buffering them. [done]
       aidd_docs/tasks/2026_09/2026_09_11_export/plan.md:26 · the only matching test is skipped
       → export > streams rows instead of buffering them for a large account (0.7143)
   ? The export refuses a request that carries no session.
@@ -28,8 +29,9 @@ aidd-guard 0.1.0 · aidd_docs/tasks · 2 documents · 3 test titles (vitest)
   - Nothing here shares any word with a test title whatsoever.
       aidd_docs/tasks/2026_09/2026_09_11_export/spec.md:25 · no test shares a significant word
 
-7 criteria: 2 pass (2 by selector, 0 by similarity), 2 uncertain, 2 fail, 1 skip · 33.3% linked
-1 ticked, of which 1 unproven by any test.
+7 criteria: 2 name a test (2 by selector, 0 by similarity), 2 uncertain, 2 fail, 1 skip · 33.3% referenced
+1 marked done, of which 1 with no test and no evidence.
+Referenced is not verified: read the test to know what it proves.
 ```
 
 That is the tool's own fixture repository, printed verbatim: two criteria linked
@@ -37,78 +39,86 @@ by a selector, one ticked box whose only matching test is `it.skip`.
 
 ## What it reads
 
-Two carriers, and only two:
-
+- a row of the `## Test Scope` table of a phase, `Setup` and `Teardown` excepted.
+  A phase with no such row is read from its `## Test acceptance criteria` table;
 - a bullet under the `## Done-when` heading of a `spec.md`;
-- a `- [ ]` or `- [x]` acceptance checkbox in a plan or phase document.
+- a `- [ ]` or `- [x]` checkbox, which is what plans carried before phases had
+  tables.
 
 `## Hard constraints` is deliberately left out: a constraint bounds the solution,
 it is not an outcome a test can be seen producing.
 
-## The number this tool exists to print
+## Work marked done with nothing behind it
 
-A ticked box is a claim that something is done. AIDD's own autonomous loop
-carries the rule _"never set `status: implemented` until the success condition
-genuinely passes"_. That is an instruction, addressed to a model, verified by
-nobody.
-
-`aidd-guard` counts the ticked boxes with no test behind them. That count is a
-fact about the repository, not an opinion about the model, and you can fail a
-build on it:
+A phase whose status is `done` or `implemented`, or a ticked box, is a claim.
+`aidd-guard` counts the claimed criteria that name no test and no evidence, and
+you can fail a build on that count:
 
 ```sh
 aidd-guard check --fail-claimed
 ```
 
-## Link a criterion to a test
+## Name the test
 
-The primary mechanism is an explicit selector, written as an HTML comment
-directly under the criterion:
-
-```md
-- [ ] The export produces a JSON file the user can download.
-
-<!-- aidd-guard:test="writes the export as JSON" -->
-```
-
-The selector is compared, exactly, against the test's leaf title and against its
-full name. Use the full name when a title occurs more than once:
+At the end of the criterion, inside its table cell or its bullet:
 
 ```md
-  <!-- aidd-guard:test="export > refuses an anonymous visitor" -->
+| Edge case | an empty file | exits 2 (test: "refuses an empty file") | cli |
 ```
 
-For a criterion no automated test can cover, say so and say why:
+The title is compared, exactly, with the test's own title and with its full name.
+Use the full name when a title occurs more than once:
+`(test: "export > refuses an anonymous visitor")`. A title built in a loop is
+named as it is written in the source: `(test: "${host}: answers once")`.
+
+For a behaviour proven by something else, name the file that shows it. The file
+has to exist:
 
 ```md
-- [ ] The legal retention notice is reviewed before each release.
-
-<!-- aidd-guard:non-testable reason="Requires a human legal assessment" -->
+| Edge case | resize the panel | nothing overlaps (evidence: "docs/panel-review.md") | browser |
 ```
 
-The two directives are mutually exclusive, and `non-testable` requires a
-non-empty reason. That reason is what keeps a skipped criterion auditable.
+And for what no machine can check, say why:
 
-> These annotations are an **aidd-guard convention, not AIDD syntax**. They are
-> HTML comments on purpose: a task document is read by the framework's own
-> skills and scored by `spec-validator.yml`, which count headings and bullets, so
-> a `#### aidd-guard metadata` block would silently become a bogus section. A
-> comment cannot.
+```md
+- The legal retention notice is reviewed. (non-testable: "Requires a lawyer")
+```
+
+One annotation per criterion. A misspelled one is an error, never ignored. In a
+table, write a pipe as `\|`.
+
+> These annotations are an **aidd-guard convention, not AIDD syntax**. They sit in
+> the text because the framework's plan validator refuses HTML comments, unknown
+> headings and changed table headers. The HTML comments of aidd-guard 0.1 are
+> still read.
+
+## Referenced is not verified
+
+A criterion can name a real, passing test whose assertions prove something else.
+No static tool can tell, so this one never says "covered" or "verified":
+
+- `referenced` means one test with that title exists and is not skipped;
+- a title that does not exist, exists twice, or belongs to a skipped test fails;
+- a link whose two ends have no word in common is flagged, `check it`. It is a
+  hint, not a verdict: a correct link can be flagged, and a wrong one can share
+  words.
+
+The rest is a reading job. `--verbose` lists each criterion next to the test it
+names, which is the list a reviewer needs.
 
 ## Paying down what is not linked
 
-`check` says what has no test. `link` is how that gets paid down: it walks the
-unlinked criteria, shows the candidate tests the matcher already computed, and
-writes the one you pick back into the document.
+`check` says what names no test. `link` walks those criteria, shows the candidate
+tests, and writes the one you pick at the end of the criterion.
 
 ```sh
 aidd-guard link --limit 20        # twenty at a time
-aidd-guard link --claimed         # the ticked boxes first: contradictions before gaps
+aidd-guard link --claimed         # work marked done first
 aidd-guard link --dry-run         # decide everything, write nothing
 ```
 
 ```
-[1/4] The export streams rows instead of buffering them.  [ticked]
+[1/4] The export streams rows instead of buffering them.  [done]
         aidd_docs/tasks/2026_09/2026_09_11_export/plan.md:26  Acceptance criteria
 
   1) export > streams rows instead of buffering them for a large account
@@ -118,17 +128,13 @@ aidd-guard link --dry-run         # decide everything, write nothing
 
   1-9 link to that test     /word search the test titles
   t <title> link to a title you type
+  e <path> proven by that file instead of a test
   n <reason> not testable   s skip   q quit and write what is done
 ```
 
-Criteria are walked best-candidate-first, so the most productive twenty minutes
-come first. `/word` searches every test title, which is what makes the command
-usable when documents and tests are written in different languages and
-similarity proposes nothing. A criterion that already carries an annotation is
-never walked and never overwritten. Quitting halfway writes what was decided and
-leaves the rest untouched.
-
-Answers can come from a pipe as well as a keyboard, so a session can be scripted.
+Best candidates come first. An existing annotation is never overwritten, and
+quitting halfway keeps what was decided. Answers can come from a pipe, so a
+session can be scripted.
 
 ## What similarity can and cannot do
 
@@ -145,25 +151,16 @@ repositories whose documents and tests are written in the same language. On a
 bilingual repository, run with `--require-selector` and get an honest report
 instead of a wall of near-zero scores.
 
-The report always separates the asserted from the guessed. This repository,
-checked against its own spec:
-
-```
-21 criteria: 20 pass (20 by selector, 0 by similarity), 0 uncertain, 0 fail, 1 skip · 100% linked
-```
-
-Measured on the AIDD framework repository itself, with no annotations at all:
-3 of 97 criteria link by similarity alone, and **not one** of the 315 criteria in
-its full corpus fails for lack of a candidate. Every criterion shares
-vocabulary with some test, which is what makes writing a selector a one-line
-edit. Numbers, commands and caveats in [docs/measurements.md](docs/measurements.md).
+The report always separates the asserted from the guessed. Numbers measured on the
+AIDD framework repository, with commands and caveats, are in
+[docs/measurements.md](docs/measurements.md).
 
 ## Use it as a gate
 
 ```sh
 aidd-guard check --fail-on fail,uncertain     # nothing unlinked, nothing guessed
-aidd-guard check --fail-claimed               # no ticked box without a test
-aidd-guard check --min-coverage 80            # at least 80% of criteria linked
+aidd-guard check --fail-claimed               # nothing marked done with nothing behind it
+aidd-guard check --min-referenced-pct 80      # at least 80% of criteria name a test
 aidd-guard check --require-selector           # similarity is not evidence here
 ```
 
@@ -187,12 +184,12 @@ this tool into a hunt through an innocent task document.
                         (default: **/spec.md, **/plan.md, **/phase-*.md)
 --code <path>           Where the tests live (default: the working directory)
 --tests <glob>          Test files, repeatable (default: **/*.{test,spec}.*)
---runner vitest|jest    Skip runner detection
+--runner vitest|jest|node  Skip runner detection (node: node --test)
 --require-selector      A criterion with no explicit selector fails
---fail-on <verdicts>    Comma-separated: fail,uncertain,skip,pass
---min-pass <n>          Fail under n linked criteria
---min-coverage <pct>    Fail under pct% of checkable criteria linked
---fail-claimed          Fail when a ticked box has no test behind it
+--fail-on <verdicts>    Comma-separated: fail,uncertain,skip,referenced
+--min-referenced <n>    Fail under n criteria that name a test
+--min-referenced-pct <pct>  The same, as a share of checkable criteria
+--fail-claimed          Fail when work marked done names no test and no evidence
 --allow-empty           Do not fail when no task document is found
 --format terminal|json  Output shape (default: terminal)
 --verbose               List every criterion, not only what needs an action
@@ -208,10 +205,10 @@ input produce identical bytes, so a report can be diffed between commits.
 
 ## What it does not do
 
-It does not judge whether a test is any good, does not run anything, does not
-write into your documents, and does not know whether the criterion it matched is
-the criterion the test meant. It reports what is linked and what is not. Every
-pass earned by similarity is labelled as such precisely because it is a guess.
+It does not run anything, and `check` writes nothing. It does not judge whether a
+test proves the criterion that names it. It reads JavaScript and TypeScript tests
+only, one test per criterion, and it does not see a test skipped through an
+options object (`{ skip: true }`).
 
 ## Relationship to AIDD
 
@@ -229,7 +226,7 @@ tool reads publishes as [`@ai-driven-dev/cli`](https://www.npmjs.com/package/@ai
 Straight from the repository, which needs nothing published anywhere:
 
 ```sh
-npx github:guillaume-flambard/aidd-guard check
+npx github:memolabs-dev/aidd-guard check
 ```
 
 The npm package is `@zoanlogia/aidd-guard`, and the binary it installs is

@@ -7,7 +7,7 @@
  */
 
 export const EXIT_OK = 0;
-/** A `--fail-on`, `--min-pass` or `--min-coverage` gate was violated, and nothing else. */
+/** A `--fail-on`, `--min-referenced` or `--fail-claimed` gate was violated, and nothing else. */
 export const EXIT_GATE = 1;
 /** The input or an option is at fault. */
 export const EXIT_INPUT = 2;

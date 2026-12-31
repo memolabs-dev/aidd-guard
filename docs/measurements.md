@@ -3,7 +3,37 @@
 Every number here was produced by running the tool, not estimated. The command
 and the commit are given so anyone can reproduce them.
 
-## The corpus
+## December 2026, current templates (aidd-guard 0.2)
+
+[`ai-driven-dev/framework`](https://github.com/ai-driven-dev/framework) at commit
+`5bf007dab3eba780be20ff72f477c26607398f53`, no annotation added, 10,620 test titles.
+
+| `## Test Scope` rows, setup and teardown excepted |     |
+| ------------------------------------------------- | --- |
+| Phases that have some                             | 63  |
+| Behaviours                                        | 326 |
+| In a phase marked `done` or `implemented`         | 269 |
+| of which match a test title by wording alone      | 10  |
+
+The whole default scope holds 1,039 criteria, 633 of them marked done.
+
+### One phase, linked by hand
+
+`2026_11/2026_11_20_artifact-hook/phase-2.md` is marked done and lists 14
+behaviours. After reading the tests, 13 could name one. For the last one, a
+`run.md` written during a session, no test under `scripts/__tests__` was found.
+The framework's `validate-plan.cjs` accepts the folder before and after.
+
+The same phase shows the limits. One correct link is flagged for having no word in
+common with its criterion. And a linked test can prove less than its criterion:
+"silent, no folder walk" names a test that asserts the silence only.
+
+## September 2026, first version (aidd-guard 0.1)
+
+The sections below describe the previous format and the previous vocabulary:
+`pass` is now `referenced`.
+
+### The corpus
 
 [`ai-driven-dev/framework`](https://github.com/ai-driven-dev/framework), the AIDD
 marketplace itself, at commit `f6c61cfb82d351af43413ff5fe30dcbf85b2e7ff`
@@ -20,7 +50,7 @@ No annotation was added to that repository. Nobody there has ever seen this
 tool, so every link below was earned by word overlap alone, which is the
 weakest way this tool can work.
 
-## Default scope: spec, plan and phase documents
+### Default scope: spec, plan and phase documents
 
 |                          |                                      |
 | ------------------------ | ------------------------------------ |
@@ -32,7 +62,7 @@ weakest way this tool can work.
 | fail                     | 45                                   |
 | Criteria linked          | 3.1%                                 |
 
-## Every markdown document under `aidd_docs/tasks`
+### Every markdown document under `aidd_docs/tasks`
 
 `--docs "**/*.md"` also reads `review.md`, where the repository keeps its review
 checklists.
@@ -47,7 +77,7 @@ checklists.
 | uncertain                             | 91                                     |
 | fail                                  | 219                                    |
 
-## What these numbers say, and what they do not
+### What these numbers say, and what they do not
 
 **Zero criteria out of 315 fail for lack of a candidate.** Every single one
 shares at least one significant word with some test title in the repository;
@@ -79,7 +109,7 @@ number after linking is the one this repository produces about itself:
 That took about twenty minutes of writing selectors, on a repository whose specs
 and tests were written the same week.
 
-## Reproducing
+### Reproducing
 
 ```sh
 pnpm build

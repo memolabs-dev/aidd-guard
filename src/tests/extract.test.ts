@@ -66,11 +66,12 @@ describe('extractTestTitles', () => {
     expect(titles.every((title) => !title.skipped)).toBe(true);
   });
 
-  it('reports a template literal title instead of emitting it', () => {
-    const source = 'const n = 1; it(`case ${n}`, () => {});';
-    const result = extractTestTitles(source, 'a.test.ts');
-    expect(result.titles).toEqual([]);
-    expect(result.dynamicTitles[0]?.reason).toContain('template literal');
+  it('keeps a template literal title as it is written in the source', () => {
+    const source = 'for (const host of hosts) it(`${host}: answers ${1 + 1} times`, () => {});';
+    const { titles, dynamicTitles } = extractTestTitles(source, 'a.test.ts');
+    expect(titles[0]?.leaf).toBe('${host}: answers ${1 + 1} times');
+    expect(titles[0]?.parameterized).toBe(true);
+    expect(dynamicTitles).toEqual([]);
   });
 
   it('drops every leaf under a dynamically named suite', () => {
