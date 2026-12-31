@@ -78,8 +78,9 @@ const FENCE = /^\s*(```|~~~)/;
 const CHECKBOX = /^(\s*)[-*+]\s+\[([ xX])\]\s+(?!\s)(.*)$/;
 const BULLET = /^(\s*)[-*+]\s+(?!\s|\[[ xX]\]\s)(.*)$/;
 const ONE_LINE_COMMENT = /^\s*<!--[\s\S]*?-->\s*$/;
-const COMMENT_OPEN = /<!--/;
-const COMMENT_CLOSE = /-->/;
+/** Markdown ends a comment at the first `-->` and nowhere else, `--!>` included. */
+const COMMENT_OPEN = '<!--';
+const COMMENT_CLOSE = '-->';
 /** A line that is nothing but an unfilled template placeholder. */
 const PLACEHOLDER = /^[{<][^}>]*[}>]$/;
 
@@ -244,10 +245,10 @@ export function parseDocument(content: string, file: string): ParsedDocument {
     // annotation reader needs single-line comments, so only a block that stays
     // open past its own line suppresses what follows.
     if (inComment) {
-      if (COMMENT_CLOSE.test(raw)) inComment = false;
+      if (raw.includes(COMMENT_CLOSE)) inComment = false;
       continue;
     }
-    if (COMMENT_OPEN.test(raw) && !COMMENT_CLOSE.test(raw)) {
+    if (raw.includes(COMMENT_OPEN) && !raw.includes(COMMENT_CLOSE)) {
       inComment = true;
       close();
       continue;
