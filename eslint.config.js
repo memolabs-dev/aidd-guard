@@ -1,4 +1,4 @@
-// Flat ESLint 9 config. Deliberately short: strict typing is already enforced
+// Flat ESLint config. Deliberately short: strict typing is already enforced
 // by tsconfig, so we do not restate here what `tsc` already rejects.
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
