@@ -9,11 +9,13 @@ never runs the tests, never imports your code, and never calls a model. The same
 input always produces the same bytes.
 
 ```sh
-npx github:memolabs-dev/aidd-guard check
+npx @zoanlogia/aidd-guard check --since main                      # what my branch changed
+npx @zoanlogia/aidd-guard check aidd_docs/tasks/2026_12/my_task   # one task, or one document
+npx @zoanlogia/aidd-guard check                                   # everything
 ```
 
 ```
-aidd-guard 0.2.0 · aidd_docs/tasks · 2 documents · 3 test titles (vitest)
+aidd-guard 0.3.0 · aidd_docs/tasks · 2 documents · 3 test titles (vitest)
 
 1 criterion marked done names no test and no evidence.
 
@@ -36,6 +38,49 @@ Referenced is not verified: read the test to know what it proves.
 
 That is the tool's own fixture repository, printed verbatim: two criteria linked
 by a selector, one ticked box whose only matching test is `it.skip`.
+
+## Start with the work in progress
+
+A repository that has never named a test has hundreds of gaps on its first run,
+and nobody pays them down in one go. `--since` asks only about what you are
+writing now:
+
+```sh
+aidd-guard check --since main --fail-claimed
+```
+
+It reads the documents changed since your branch left `main`, uncommitted work
+included. It also reports any link that no longer holds in a document you did not
+touch: renaming a test breaks the criterion that named it, wherever that is.
+
+### On every pull request
+
+```yaml
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 0 # --since needs the history
+- run: npx -y @zoanlogia/aidd-guard@0.3 check --since "origin/$BASE" --fail-claimed
+  env:
+    BASE: ${{ github.base_ref }}
+```
+
+Old documents never block anyone. A phase that turns `done` in the pull request
+has to name its tests, or the file that shows the result.
+
+### By the agent that wrote the phase
+
+The agent that just wrote the tests knows which one proves what, so it is the
+cheapest moment to write the link. In `CLAUDE.md` or `AGENTS.md`:
+
+```md
+Before setting a phase to `done`, end each `## Test Scope` behaviour with the exact
+title of the test that proves it: `(test: "title")`. If a file proves it instead,
+write `(evidence: "path")`. Never name a test you have not read. Then run
+`npx -y @zoanlogia/aidd-guard check <phase file> --fail-claimed` and fix what it lists.
+```
+
+The tool checks that the title exists. Whether the test proves the behaviour is
+still for a reviewer to read.
 
 ## What it reads
 
@@ -112,6 +157,7 @@ names, which is the list a reviewer needs.
 tests, and writes the one you pick at the end of the criterion.
 
 ```sh
+aidd-guard link --since main      # only what my branch changed
 aidd-guard link --limit 20        # twenty at a time
 aidd-guard link --claimed         # work marked done first
 aidd-guard link --dry-run         # decide everything, write nothing
@@ -178,7 +224,12 @@ this tool into a hunt through an innocent task document.
 
 ## Options
 
+Both commands take paths first: `aidd-guard check [path...]`. A document is read
+whatever its name; a folder is read with the usual file names.
+
 ```
+--since <ref>           Only documents changed since that git ref, uncommitted
+                        work included, plus every link broken elsewhere
 --tasks <path>          Task documents root (default: aidd_docs/tasks, then docs/tasks)
 --docs <glob>           Documents to read, repeatable
                         (default: **/spec.md, **/plan.md, **/phase-*.md)
@@ -192,7 +243,7 @@ this tool into a hunt through an innocent task document.
 --fail-claimed          Fail when work marked done names no test and no evidence
 --allow-empty           Do not fail when no task document is found
 --format terminal|json  Output shape (default: terminal)
---verbose               List every criterion, not only what needs an action
+--verbose               List every criterion (default: the first 20 that need an action)
 --no-color              Never emit ANSI colour
 ```
 
@@ -223,14 +274,8 @@ tool reads publishes as [`@ai-driven-dev/cli`](https://www.npmjs.com/package/@ai
 
 ## Install
 
-Straight from the repository, which needs nothing published anywhere:
-
-```sh
-npx github:memolabs-dev/aidd-guard check
-```
-
 The npm package is `@zoanlogia/aidd-guard`, and the binary it installs is
-`aidd-guard`:
+`aidd-guard`. `npx` runs it with nothing to install:
 
 ```sh
 npm i -D @zoanlogia/aidd-guard      # pnpm add -D @zoanlogia/aidd-guard

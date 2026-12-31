@@ -55,6 +55,11 @@ export interface ReportInput {
   codeRoot: string;
   runner: string;
   runnerEvidence: string[];
+  /** The documents or folders asked for, as typed. Empty means all of them. */
+  paths: string[];
+  /** The ref given to `--since`. */
+  since: string | null;
+  /** Documents in scope: those that changed, under `--since`. */
   documentCount: number;
   testFileCount: number;
   testTitleCount: number;

@@ -14,9 +14,16 @@ import type { CriterionResult, Report } from './types.js';
  *    report is a gap; that one is a contradiction, and it is the reason the
  *    tool exists.
  *
+ * The list stops at `LIMIT`: a first run on an old repository finds hundreds of
+ * gaps, and a report nobody scrolls through reports nothing. What is left out is
+ * counted, and the summary always covers everything.
+ *
  * No colour when the stream is not a TTY, and no spinner ever: the output is
  * read in CI logs far more often than by a human.
  */
+
+/** Criteria listed without `--verbose`. */
+const LIMIT = 20;
 
 const GLYPH: Record<string, string> = {
   referenced: '+',
@@ -41,7 +48,7 @@ const EXPLANATION: Record<MatchReason, string> = {
 };
 
 export interface TerminalOptions {
-  /** `--verbose`: list every criterion, not only the ones that need an action. */
+  /** `--verbose`: list every criterion, however many, not only the ones that need an action. */
   verbose: boolean;
   colour: boolean;
 }
@@ -69,7 +76,8 @@ function line(result: CriterionResult, options: TerminalOptions): string {
   const why =
     EXPLANATION[result.reason] + (result.unrelated ? ', with no word in common, check it' : '');
   const evidence =
-    result.match.test && result.reason !== 'non-testable'
+    // The closest of the tests that are not close is noise, not a lead.
+    result.match.test && result.reason !== 'non-testable' && result.reason !== 'low-similarity'
       ? `\n      ${paint('→', 90, options.colour)} ${truncate(result.match.test.fullName, 68)}` +
         ` (${result.match.score})`
       : '';
@@ -84,9 +92,11 @@ export function renderTerminal(report: Report, options: TerminalOptions): string
   const { summary, input } = report;
   const out: string[] = [];
 
+  const scope = input.paths.length > 0 ? input.paths.join(' ') : input.tasksRoot;
+  const since = input.since === null ? '' : ` changed since ${input.since}`;
   out.push(
-    `aidd-guard ${report.tool.version} · ${input.tasksRoot} · ` +
-      `${input.documentCount} documents · ${input.testTitleCount} test titles (${input.runner})`,
+    `aidd-guard ${report.tool.version} · ${scope} · ` +
+      `${input.documentCount} ${input.documentCount === 1 ? 'document' : 'documents'}${since} · ${input.testTitleCount} test titles (${input.runner})`,
   );
   out.push('');
 
@@ -110,21 +120,34 @@ export function renderTerminal(report: Report, options: TerminalOptions): string
       (result.verdict !== 'referenced' && result.verdict !== 'skip'),
   );
 
-  // Done with nothing behind it is the first thing anyone should read.
+  // Done with nothing behind it is the first thing anyone should read, and the
+  // latest task before the older ones: task folders start with their date.
   const ordered = [...shown].sort((left, right) => {
     const leftClaim = left.claimed === true && left.verdict !== 'referenced' ? 0 : 1;
     const rightClaim = right.claimed === true && right.verdict !== 'referenced' ? 0 : 1;
-    return leftClaim - rightClaim;
+    if (leftClaim !== rightClaim) return leftClaim - rightClaim;
+    if (left.task === right.task) return 0;
+    return left.task < right.task ? 1 : -1;
   });
 
-  for (const result of ordered) out.push(line(result, options));
+  const listed = options.verbose ? ordered : ordered.slice(0, LIMIT);
+  for (const result of listed) out.push(line(result, options));
+  if (listed.length < ordered.length) {
+    const rest = ordered.slice(LIMIT);
+    const documents = new Set(rest.map((result) => result.location.file)).size;
+    out.push(
+      '',
+      `  … and ${rest.length} more in ${documents} ${documents > 1 ? 'documents' : 'document'}. ` +
+        'Name a document or a folder, use --since <ref>, or --verbose to list them all.',
+    );
+  }
   if (ordered.length > 0) out.push('');
 
   const references =
     `${summary.referenced} name a test (${summary.referencedBySelector} by selector, ` +
     `${summary.referencedByHeuristic} by similarity)`;
   out.push(
-    `${summary.total} criteria: ${references}, ${summary.uncertain} uncertain, ` +
+    `${summary.total} ${summary.total === 1 ? 'criterion' : 'criteria'}: ${references}, ${summary.uncertain} uncertain, ` +
       `${summary.fail} fail, ${summary.skip} skip · ${summary.referencedPct}% referenced`,
   );
 

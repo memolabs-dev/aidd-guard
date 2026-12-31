@@ -33,6 +33,8 @@ export type ErrorCode =
   | 'E_LINK_CONFLICT'
   | 'E_LINK_EMPTY_SELECTOR'
   // Options
+  | 'E_PATH'
+  | 'E_SINCE'
   | 'E_OPTION';
 
 export interface ErrorLocation {

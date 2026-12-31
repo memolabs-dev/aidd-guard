@@ -121,6 +121,9 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
     }),
   );
 
+  const inScope = new Set(
+    discovery.documents.filter((document) => document.inScope).map((document) => document.file),
+  );
   const { criteria, errors } = buildCriteria(documents);
   if (errors.length > 0) throw new AnnotationErrors(errors);
 
@@ -179,7 +182,7 @@ export async function runLink(input: LinkInput): Promise<LinkResult> {
   // Only criteria that carry no directive at all. An existing annotation is a
   // human decision, and this command never overwrites one.
   const unlinked = criteria.filter((criterion) => {
-    if (criterion.annotation !== null) return false;
+    if (criterion.annotation !== null || !inScope.has(criterion.file)) return false;
     // `--claimed` walks the contradictions first: work someone called done, with
     // nothing behind it, is worth more of an operator's attention than a
     // criterion nobody has claimed yet.

@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+import { changedSince } from './changes.js';
 import { AiddGuardError } from './errors.js';
 
 /**
@@ -55,6 +56,10 @@ export interface DiscoveryOptions {
   codePath?: string | undefined;
   /** `--tests`, defaults to `DEFAULT_TEST_GLOBS`. */
   testGlobs?: readonly string[] | undefined;
+  /** Documents or folders to stay within, relative to cwd. Empty means all of them. */
+  paths?: readonly string[] | undefined;
+  /** `--since`: a git ref. Documents changed since then are the ones in scope. */
+  since?: string | undefined;
   /** `--allow-empty`: tolerate a tasks root that holds no document. */
   allowEmpty?: boolean | undefined;
 }
@@ -70,6 +75,8 @@ export interface DiscoveredDocument {
    * in the root.
    */
   task: string;
+  /** False when `--since` was given and this document did not change. */
+  inScope: boolean;
 }
 
 /** A `package.json` found under the code root, parsed. */
@@ -215,6 +222,36 @@ function resolveTasksRoot(cwd: string, tasksPath: string | undefined): string {
   );
 }
 
+/**
+ * The documents a caller named. A file is taken as it is, whatever its name:
+ * someone who types `review.md` means it. A folder keeps the usual globs.
+ */
+function resolvePaths(
+  cwd: string,
+  tasksRoot: string,
+  paths: readonly string[],
+): { files: Set<string>; folders: string[] } {
+  const files = new Set<string>();
+  const folders: string[] = [];
+  for (const given of paths) {
+    const target = path.resolve(cwd, given);
+    const found = statSync(target, { throwIfNoEntry: false });
+    if (!found) {
+      throw new AiddGuardError('E_PATH', `${JSON.stringify(given)} does not exist.`);
+    }
+    if (target !== tasksRoot && !target.startsWith(tasksRoot + path.sep)) {
+      throw new AiddGuardError(
+        'E_PATH',
+        `${JSON.stringify(given)} is outside ${toRelativePosix(cwd, tasksRoot)}. ` +
+          'Pass --tasks to read another folder.',
+      );
+    }
+    if (found.isDirectory()) folders.push(target + path.sep);
+    else files.add(target);
+  }
+  return { files, folders };
+}
+
 function taskOf(root: string, absolutePath: string): string {
   return path.relative(root, path.dirname(absolutePath)).split(path.sep).join('/');
 }
@@ -225,14 +262,21 @@ export async function discover(options: DiscoveryOptions): Promise<Discovery> {
 
   const docGlobs = (options.docGlobs ?? DEFAULT_DOC_GLOBS).map(globToRegExp);
   const documents: DiscoveredDocument[] = [];
+  const paths = options.paths ?? [];
+  const { files, folders } = resolvePaths(cwd, tasksRoot, paths);
+  const changed = options.since === undefined ? null : await changedSince(tasksRoot, options.since);
 
   await walk(tasksRoot, (absolutePath) => {
     const relative = path.relative(tasksRoot, absolutePath).split(path.sep).join('/');
-    if (!docGlobs.some((glob) => glob.test(relative))) return;
+    if (!files.has(absolutePath)) {
+      if (!docGlobs.some((glob) => glob.test(relative))) return;
+      if (paths.length > 0 && !folders.some((folder) => absolutePath.startsWith(folder))) return;
+    }
     documents.push({
       absolutePath,
       file: toRelativePosix(cwd, absolutePath),
       task: taskOf(tasksRoot, absolutePath),
+      inScope: changed === null || changed.has(relative),
     });
   });
 
@@ -241,7 +285,8 @@ export async function discover(options: DiscoveryOptions): Promise<Discovery> {
   if (documents.length === 0 && options.allowEmpty !== true) {
     throw new AiddGuardError(
       'E_TASKS_EMPTY',
-      `${toRelativePosix(cwd, tasksRoot)} contains no task document. ` +
+      `${paths.length > 0 ? paths.join(', ') : toRelativePosix(cwd, tasksRoot)} ` +
+        'contains no task document. ' +
         'Reporting success on zero criteria is the worst failure mode for a gate; ' +
         'pass --allow-empty if that is genuinely what you want.',
     );
